@@ -1,5 +1,8 @@
 # Bowling Roll — BACKEND (game server)
 
+## Phase workflow (Iron Frontier Railway)
+The game being built is Iron Frontier Railway (working title), one phase per chat. Its design docs live in the client repo: read `../Safe-railway/docs/PROGRESS.md` and `../Safe-railway/docs/gdd/00-quality-bar.md` first (keep messages small for mobile data and never cause client hitches), then only the GDD section(s) the task names in `../Safe-railway/docs/gdd/`. At the end of a backend phase, update that PROGRESS.md and commit in both repos as needed. Where the notes below name Bowling Roll or its old save fields, they describe the leftover base, not the new game.
+
 Frontend (3D client) lives at `../Bowling-roll`. Colyseus + Mongo, ported from `C:\ThreeJS\Kayak-and-surf\Kayak-and-surf -backend`.
 
 - `npm start` (tsx watch, port 2567), `npm run build` (tsc -> `build/`), `npm test` (mocha + `@colyseus/testing`, Mongo faked via `__setPlayersForTest`; tests share one booted server, `test/server.ts`). Node >= 22.
