@@ -1,4 +1,4 @@
-import { APPLIED_MAX, DEFAULTS, FREE, GUEST_MIGRATE_MAX, HISTORY, ITEM, REP_GAIN, ROUTES, SAVE_VERSION, SLOTS, TENDER } from "./catalog.js";
+import { APPLIED_MAX, DEFAULTS, FREE, GUEST_MIGRATE_MAX, HISTORY, ONBOARD, ITEM, REP_GAIN, ROUTES, SAVE_VERSION, SLOTS, TENDER } from "./catalog.js";
 
 // The saved progress and the ops that change it (Phase 10): the server's copy of the client's
 // src/save/progress.js rules, plus the checks only the server can make (its price list, its saved
@@ -32,6 +32,7 @@ export interface Progress {
   equipped: Record<string, string>;
   train: Record<string, { paid: Record<string, number> }>;
   routes: { unlocked: number[]; best: Record<string, number>; selected: number };
+  onboarding: { taught: number; done: boolean; rewarded: boolean };
   rep: number;
   runs: number;
   bestPayout: number;
@@ -44,7 +45,7 @@ const int = (v: unknown, lo = 0, hi = 1e12) => (typeof v === "number" && Number.
 const str = (v: unknown, max = 64) => (typeof v === "string" ? v.slice(0, max) : "");
 
 export function fresh(): Progress {
-  return { version: SAVE_VERSION, wallet: 0, owned: FREE.slice(), equipped: { ...DEFAULTS }, train: {}, routes: { unlocked: [1], best: {}, selected: 1 }, rep: 0, runs: 0, bestPayout: 0, history: [], applied: [], migrated: [] };
+  return { version: SAVE_VERSION, wallet: 0, owned: FREE.slice(), equipped: { ...DEFAULTS }, train: {}, routes: { unlocked: [1], best: {}, selected: 1 }, onboarding: { taught: 0, done: false, rewarded: false }, rep: 0, runs: 0, bestPayout: 0, history: [], applied: [], migrated: [] };
 }
 
 export function summary(r: any): RunSummary | null {
@@ -90,6 +91,18 @@ function upgrade(p: any): any {
   return { ...p, routes: { unlocked, best, selected: 1 }, version: 2 };
 }
 
+// 2 -> 3 (Phase 12, onboarding). A save that has finished any run skips the tutorial for good.
+function upgrade3(p: any): any {
+  if (int(p?.version, 0, 99) >= 3) return p;
+  const played = int(p.runs) > 0 || int(p.bestPayout) > 0 || (Array.isArray(p.history) && p.history.length > 0);
+  return { ...p, onboarding: played ? { taught: ONBOARD.mask, done: true, rewarded: true } : { taught: 0, done: false, rewarded: false }, version: 3 };
+}
+
+function cleanOnboarding(o: any): Progress["onboarding"] {
+  const done = o?.done === true;
+  return { taught: int(o?.taught, 0, ONBOARD.mask) & ONBOARD.mask, done, rewarded: done || o?.rewarded === true };
+}
+
 function cleanRoutes(r: any): Progress["routes"] {
   const unlocked = new Set<number>([1]);
   if (Array.isArray(r?.unlocked)) for (const id of r.unlocked) if (ROUTES[id]) unlocked.add(id);
@@ -108,7 +121,7 @@ function repChange(run: RunSummary): number {
 
 // Bounds and cleans any stored or client-sent save (unknown fields dropped).
 export function clean(raw: any): Progress {
-  const p = upgrade(raw && typeof raw === "object" ? raw : {});
+  const p = upgrade3(upgrade(raw && typeof raw === "object" ? raw : {}));
   const out = fresh();
   out.wallet = int(p.wallet);
   const owned = new Set(FREE);
@@ -127,6 +140,7 @@ export function clean(raw: any): Progress {
     }
   }
   out.routes = cleanRoutes(p.routes);
+  out.onboarding = cleanOnboarding(p.onboarding);
   out.rep = int(p.rep ?? 0, -1e6, 1e6);
   out.runs = int(p.runs);
   out.bestPayout = int(p.bestPayout);
@@ -158,6 +172,7 @@ export interface Result {
   ok: boolean;
   reason?: string;
   delta?: number;
+  tip?: number;
   unlocked?: number[];
 }
 
@@ -186,7 +201,11 @@ export function applyOp(p: Progress, op: any, clock: Clock, who = "me"): Result 
       if (clock.tokens < 1) return { id, ok: false, reason: "rate" };
       clock.tokens -= 1;
       n = Math.min(n, R.maxPayout);
-      p.wallet += n;
+      // Old Gus's tip: only the first Route 1 payout of a save that has not finished or skipped
+      // the tutorial, and only when the op says it was the tutorial run. Decided here, once.
+      const tip = op.tutorial === true && run.route === 1 && !p.onboarding.done && !p.onboarding.rewarded ? ONBOARD.tip : 0;
+      p.onboarding = { taught: ONBOARD.mask, done: true, rewarded: true };
+      p.wallet += n + tip;
       p.runs++;
       p.bestPayout = Math.max(p.bestPayout, n);
       p.routes.best[run.route] = Math.max(p.routes.best[run.route] ?? 0, n);
@@ -201,7 +220,19 @@ export function applyOp(p: Progress, op: any, clock: Clock, who = "me"): Result 
       p.routes.unlocked.sort((a, b) => a - b);
       p.history.push({ ...run, at: clock.now, paid: n });
       if (p.history.length > HISTORY) p.history.splice(0, p.history.length - HISTORY);
-      return done({ id, ok: true, delta: n, unlocked: opened });
+      return done({ id, ok: true, delta: n + tip, tip, unlocked: opened });
+    }
+    case "onboard": {
+      // Lessons seen: bits are only ever added, and nothing is given for them.
+      const bits = int(op.taught, 0, ONBOARD.mask) & ONBOARD.mask;
+      if (p.onboarding.done || (p.onboarding.taught | bits) === p.onboarding.taught) return { id, ok: true, reason: "same", delta: 0 };
+      p.onboarding.taught |= bits;
+      return done({ id, ok: true, delta: 0 });
+    }
+    case "skip": {
+      if (p.onboarding.done) return { id, ok: true, reason: "same", delta: 0 };
+      p.onboarding = { taught: p.onboarding.taught, done: true, rewarded: true }; // the tip is forfeited
+      return done({ id, ok: true, delta: 0 });
     }
     case "buy": {
       const it = ITEM.get(str(op.item));
@@ -262,6 +293,8 @@ export function applyOp(p: Progress, op: any, clock: Clock, who = "me"): Result 
       p.routes.unlocked.sort((a, b) => a - b);
       for (const [rid, v] of Object.entries(g.routes.best)) p.routes.best[rid] = Math.max(p.routes.best[rid] ?? 0, Math.min(v, ROUTES[+rid].maxPayout));
       p.history = p.history.concat(g.history).sort((a, b) => a.at - b.at).slice(-HISTORY);
+      p.onboarding.taught |= g.onboarding.taught;
+      if (g.onboarding.done) p.onboarding = { taught: ONBOARD.mask, done: true, rewarded: true };
       p.migrated.push(gid);
       if (p.migrated.length > 32) p.migrated.splice(0, p.migrated.length - 32);
       return done({ id, ok: true, delta: add });

@@ -2,7 +2,7 @@ import assert from "assert";
 import type { ColyseusTestServer } from "@colyseus/testing";
 
 import type appConfig from "../src/app.config.js";
-import { GUEST_MIGRATE_MAX, PAYOUT_BANK, ROUTES } from "../src/railway/catalog.js";
+import { GUEST_MIGRATE_MAX, ONBOARD, PAYOUT_BANK, ROUTES } from "../src/railway/catalog.js";
 import { clean } from "../src/railway/progress.js";
 import { __setRailwayForTest } from "../src/railway/store.js";
 import { testServer } from "./server.js";
@@ -150,12 +150,58 @@ describe("railway saves", () => {
   it("migrates a v1 save to v2 (old saves load)", () => {
     const v1 = { version: 1, wallet: 120, owned: ["revolver", "rifle"], equipped: { gun: "rifle" }, train: {}, rep: 5, runs: 3, bestPayout: 400, history: [{ route: 1, net: 250, paid: 250 }], applied: [] as string[], migrated: [] as string[] };
     const p = clean(v1);
-    assert.strictEqual(p.version, 2);
+    assert.strictEqual(p.version, 3);
     assert.deepStrictEqual(p.routes.unlocked, [1, 2]);
     assert.strictEqual(p.routes.best["1"], 400);
     assert.strictEqual(p.wallet, 120);
     assert.strictEqual(p.equipped.gun, "rifle");
     assert.deepStrictEqual(clean({ version: 1, wallet: 5 }).routes.unlocked, [1]);
     assert.deepStrictEqual(clean({ version: 2, routes: { unlocked: [1, 9], selected: 9, best: { 9: 1 } } }).routes, { unlocked: [1], best: {}, selected: 1 });
+  });
+
+  it("migrates a v2 save to v3: a player with runs skips the tutorial, an empty save gets it", () => {
+    const v2 = { version: 2, wallet: 80, owned: ["revolver"], routes: { unlocked: [1, 2], best: { 1: 300 }, selected: 1 }, rep: 5, runs: 2, bestPayout: 300, history: [{ route: 1, net: 250, paid: 250 }] };
+    const p = clean(v2);
+    assert.strictEqual(p.version, 3);
+    assert.deepStrictEqual({ d: p.onboarding.done, r: p.onboarding.rewarded }, { d: true, r: true });
+    assert.strictEqual(p.wallet, 80);
+    assert.strictEqual(clean({ version: 2, wallet: 0 }).onboarding.done, false);
+    assert.strictEqual(clean({ version: 3, onboarding: { done: "yes", taught: 99999 } }).onboarding.done, false);
+    assert.strictEqual(clean({ version: 3, onboarding: { taught: 99999 } }).onboarding.taught, 63);
+  });
+
+  it("pays Old Gus's tip once, only with the tutorial flag, and a forged reset or second claim does nothing", async () => {
+    let r = await ops("gus1", [{ id: id(), kind: "onboard", taught: 3 }]);
+    assert.strictEqual(r.data.progress.onboarding.taught, 3);
+    r = await ops("gus1", [{ id: id(), kind: "onboard", taught: 0 }, { id: id(), kind: "reset" }, { id: id(), kind: "onboarding", done: false }]);
+    assert.strictEqual(r.data.results[1].reason, "kind", "there is no reset op");
+    assert.strictEqual(r.data.results[2].reason, "kind");
+    assert.strictEqual(r.data.progress.onboarding.taught, 3, "lessons never go down");
+    r = await ops("gus1", [{ id: id(), kind: "payout", run: run(300), player: 0, tutorial: true }]);
+    assert.strictEqual(r.data.results[0].tip, ONBOARD.tip);
+    assert.strictEqual(r.data.progress.wallet, 300 + ONBOARD.tip);
+    assert.strictEqual(r.data.progress.onboarding.done, true);
+    r = await ops("gus1", [{ id: id(), kind: "payout", run: run(300), player: 0, tutorial: true }, { id: id(), kind: "onboard", taught: 63 }, { id: id(), kind: "payout", run: run(300), player: 0, tutorial: true, tip: 9999, onboarding: { done: false, rewarded: false } }]);
+    assert.strictEqual(r.data.results[0].tip, 0, "a second claim pays no tip");
+    assert.strictEqual(r.data.progress.wallet, 900 + ONBOARD.tip, "only the plain payouts landed (the third was rate limited or plain)");
+  });
+
+  it("gives nothing for a skip, a plain payout or a Route 2 tutorial flag", async () => {
+    let r = await ops("gus2", [{ id: id(), kind: "skip" }, { id: id(), kind: "payout", run: run(300), player: 0, tutorial: true }]);
+    assert.strictEqual(r.data.results[1].tip, 0, "a skipper forfeits the tip");
+    assert.strictEqual(r.data.progress.wallet, 300);
+    r = await ops("gus3", [{ id: id(), kind: "payout", run: run(300), player: 0 }]);
+    assert.strictEqual(r.data.results[0].tip, 0);
+    assert.strictEqual(r.data.progress.onboarding.done, true, "any payout ends onboarding");
+    r = await ops("gus3", [{ id: id(), kind: "payout", run: run(300), player: 0, tutorial: true }]);
+    assert.strictEqual(r.data.progress.wallet, 600);
+  });
+
+  it("merges a finished guest tutorial into the account without a second tip", async () => {
+    const g = clean({ version: 3, wallet: 400, runs: 1, onboarding: { done: true, rewarded: true, taught: 63 } });
+    const r = await ops("gus4", [{ id: id(), kind: "migrate", guestId: "g-gus4", guest: g }]);
+    assert.strictEqual(r.data.progress.onboarding.done, true);
+    const p = await ops("gus4", [{ id: id(), kind: "payout", run: run(300), player: 0, tutorial: true }]);
+    assert.strictEqual(p.data.results[0].tip, 0);
   });
 });

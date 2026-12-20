@@ -63,7 +63,11 @@ export const PAYOUT_BANK = 3;
 // guest saves live in the browser and cannot be checked.
 export const GUEST_MIGRATE_MAX = 5000;
 
-export const SAVE_VERSION = 2;
+// Onboarding (Phase 12), mirrors the client's ONBOARD. The tip is money only (never Gems/Robux),
+// paid once inside a `payout` op that carries `tutorial: true`; `mask` bounds the saved lesson bits.
+export const ONBOARD = { tip: 100, mask: 63 };
+
+export const SAVE_VERSION = 3;
 export const HISTORY = 10;
 export const APPLIED_MAX = 64;
 export const OPS_PER_CALL = 32;
