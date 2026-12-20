@@ -3,6 +3,7 @@ import { defineServer, defineRoom, monitor, playground, WebSocketTransport } fro
 
 import { WorldRoom } from "./rooms/WorldRoom.js";
 import { MAX_PAYLOAD_BYTES } from "./constants.js";
+import { CrewRoom } from "./crew/CrewRoom.js";
 import { railwayRoutes } from "./railway/routes.js";
 
 const server = defineServer({
@@ -12,6 +13,7 @@ const server = defineServer({
   rooms: {
     // The client calls joinOrCreate("world", ...). Progress is shared across rooms via Mongo.
     world: defineRoom(WorldRoom),
+    crew: defineRoom(CrewRoom),
   },
 
   express: (app) => {
@@ -24,6 +26,7 @@ const server = defineServer({
     // remains for local dev where the var isn't set.
     app.use(cors({
       origin: process.env.CLIENT_ORIGIN || "*",
+      allowedHeaders: ["Content-Type", "Authorization"],
     }));
 
     // Iron Frontier Railway saves (src/railway/routes.ts).

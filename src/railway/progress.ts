@@ -284,7 +284,11 @@ export function applyOp(p: Progress, op: any, clock: Clock, who = "me"): Result 
         const eid = g.equipped[slot];
         if (p.equipped[slot] === DEFAULTS[slot] && owns(p, eid)) p.equipped[slot] = eid;
       }
-      const add = Math.min(g.wallet, left);
+      // Old Gus's tip is paid once per ACCOUNT, by a server-checked payout. A guest save is
+      // editable, so when this account already had its tip (paid or forfeited) a guest that
+      // claims one too gets that much less wallet: editing the guest cannot mint it again.
+      const tipAgain = g.onboarding.rewarded && p.onboarding.rewarded ? ONBOARD.tip : 0;
+      const add = Math.min(Math.max(0, g.wallet - tipAgain), left);
       p.wallet += add;
       p.runs += Math.min(g.runs, 1000);
       p.bestPayout = Math.max(p.bestPayout, Math.min(g.bestPayout, ROUTES[1].maxPayout));

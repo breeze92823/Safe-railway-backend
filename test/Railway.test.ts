@@ -3,6 +3,7 @@ import type { ColyseusTestServer } from "@colyseus/testing";
 
 import type appConfig from "../src/app.config.js";
 import { GUEST_MIGRATE_MAX, ONBOARD, PAYOUT_BANK, ROUTES } from "../src/railway/catalog.js";
+import { __setVerifierForTest, authenticate } from "../src/boxity.js";
 import { clean } from "../src/railway/progress.js";
 import { __setRailwayForTest } from "../src/railway/store.js";
 import { testServer } from "./server.js";
@@ -23,17 +24,25 @@ describe("railway saves", () => {
     colyseus = await testServer();
     base = `http://localhost:${(colyseus as any).sdk?.settings?.port ?? 2568}`;
   });
-  beforeEach(() => __setRailwayForTest(null));
-  after(() => __setRailwayForTest(undefined));
+  // The Bloxity API is faked: the token "tok-<id>" is that account, anything else is refused.
+  beforeEach(() => {
+    __setRailwayForTest(null);
+    __setVerifierForTest(async (t) => (/^tok-(\w[\w-]*)$/.test(t) ? { id: t.slice(4), username: "p", pfp: "" } : null));
+  });
+  after(() => {
+    __setRailwayForTest(undefined);
+    __setVerifierForTest(null);
+  });
 
-  const post = async (body: unknown) => {
-    const r = await colyseus.http.post("/api/railway/ops", { body } as any).catch((e: any) => e.response ?? e);
+  const auth = (userId: string) => ({ Authorization: `Bearer tok-${userId}` });
+  const post = async (body: unknown, headers: Record<string, string> = {}) => {
+    const r = await colyseus.http.post("/api/railway/ops", { body, headers } as any).catch((e: any) => e.response ?? e);
     return { status: r.status ?? r.statusCode, data: r.data };
   };
-  const ops = (userId: string, list: unknown[]) => post({ userId, ops: list });
+  const ops = (userId: string, list: unknown[]) => post({ ops: list }, auth(userId));
 
   it("loads a fresh save with the free items", async () => {
-    const r = await colyseus.http.get("/api/railway/save?userId=u-load");
+    const r = await colyseus.http.get("/api/railway/save", { headers: auth("u-load") } as any);
     assert.strictEqual(r.data.progress.wallet, 0);
     assert.ok(r.data.progress.owned.includes("revolver"));
     void base;
@@ -67,7 +76,7 @@ describe("railway saves", () => {
   });
 
   it("ignores a client-sent wallet or owned list (a forged snapshot)", async () => {
-    const r = await post({ userId: "u3", ops: [], wallet: 1e9, progress: { wallet: 1e9, owned: ["rifle"] } });
+    const r = await post({ ops: [], wallet: 1e9, progress: { wallet: 1e9, owned: ["rifle"] } }, auth("u3"));
     assert.strictEqual(r.data.progress.wallet, 0);
     assert.ok(!r.data.progress.owned.includes("rifle"));
     const e = await ops("u3", [{ id: id(), kind: "equip", slot: "gun", item: "rifle" }]);
@@ -109,9 +118,46 @@ describe("railway saves", () => {
   });
 
   it("refuses guests and bad bodies", async () => {
-    assert.strictEqual((await ops("g-x", [])).status, 400);
-    assert.strictEqual((await ops("guest-1", [])).status, 400);
-    assert.strictEqual((await post({ userId: "u9", ops: "nope" })).status, 400);
+    assert.strictEqual((await post({ ops: [] })).status, 401, "a guest has no token, so no account");
+    assert.strictEqual((await post({ userId: "guest-1", ops: [] })).status, 401);
+    assert.strictEqual((await post({ ops: "nope" }, auth("u9"))).status, 400);
+  });
+
+  // --- Phase 13a: the Bloxity token is the only identity ---
+  it("takes the account from the verified token, never from a userId in the request", async () => {
+    await ops("alice", [{ id: id(), kind: "payout", run: run(500), player: 0 }]);
+    // No token, a refused token, and a forged userId beside someone else's token: nothing is read or written.
+    assert.strictEqual((await post({ userId: "alice", ops: [] })).status, 401);
+    assert.strictEqual((await post({ userId: "alice", ops: [] }, { Authorization: "Bearer forged" })).status, 401);
+    const r = await post({ userId: "alice", ops: [{ id: id(), kind: "payout", run: run(300), player: 0 }] }, auth("mallory"));
+    assert.strictEqual(r.data.progress.wallet, 300, "went to mallory's own save");
+    const a = await colyseus.http.get("/api/railway/save", { headers: auth("alice") } as any);
+    assert.strictEqual(a.data.progress.wallet, 500);
+    const g = await colyseus.http.get("/api/railway/save?userId=alice").catch((e: any) => e.response ?? e);
+    assert.strictEqual(g.status ?? g.statusCode, 401);
+  });
+
+  it("accepts the dev stand-in only outside production", async () => {
+    assert.strictEqual(await authenticate("Dev ann"), "ann");
+    assert.strictEqual(await authenticate("Dev guest-1"), null);
+    const was = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      assert.strictEqual(await authenticate("Dev ann"), null);
+    } finally {
+      process.env.NODE_ENV = was;
+    }
+    assert.strictEqual(await authenticate(undefined), null);
+  });
+
+  it("a guest save cannot mint the tutorial tip again for an account that has had it", async () => {
+    await ops("tip1", [{ id: id(), kind: "payout", run: run(300), player: 0, tutorial: true }]); // $300 + $100 tip, done
+    const g = clean({ version: 3, wallet: 500, runs: 1, onboarding: { done: true, rewarded: true, taught: 63 } });
+    const r = await ops("tip1", [{ id: id(), kind: "migrate", guestId: "g-tip1", guest: g }]);
+    assert.strictEqual(r.data.progress.wallet, 400 + 400, "the guest's $500 less the $100 tip");
+    // A fresh account that has not had its tip keeps the guest's honestly (it is paid once per account).
+    const f = await ops("tip2", [{ id: id(), kind: "migrate", guestId: "g-tip2", guest: g }]);
+    assert.strictEqual(f.data.progress.wallet, 500);
   });
 
   // --- Phase 11: routes ---

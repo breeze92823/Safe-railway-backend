@@ -1,30 +1,25 @@
 import express, { type Application } from "express";
 
-import { GUEST_ID_PREFIX } from "../constants.js";
-import { OPS_PER_CALL, USER_ID_MAX } from "./catalog.js";
+import { authenticate } from "../boxity.js";
+import { OPS_PER_CALL } from "./catalog.js";
 import { applyOps, loadSave } from "./store.js";
 
 // Iron Frontier Railway save API (Phase 10). Plain HTTP on the game server's Express app (no room
 // needed: networking is a later phase). Small JSON both ways.
-//   GET  /api/railway/save?userId=      -> { progress }
-//   POST /api/railway/ops { userId, ops: [...] } -> { progress, results: [{ id, ok, reason?, delta? }] }
-// Signed-in Bloxity users only: guests (and empty ids) keep their save in the browser.
-// The user id is taken from the client as the old world room did (no Bloxity token to verify
-// yet); every op is still checked against this server's prices, the saved wallet and the payout
-// caps, so a forged request cannot create money or items, only spend or claim within the rules.
-
-function userIdOf(v: unknown): string {
-  const id = typeof v === "string" ? v.trim().slice(0, USER_ID_MAX) : "";
-  if (!id || id.startsWith(GUEST_ID_PREFIX) || id.startsWith("g-")) return "";
-  return id;
-}
+//   GET  /api/railway/save             -> { progress }
+//   POST /api/railway/ops { ops: [...] } -> { progress, results: [{ id, ok, reason?, delta? }] }
+// Signed-in Bloxity users only (guests keep their save in the browser). The account is the one
+// the Bloxity API vouches for (`Authorization: Bearer <game token>`, src/boxity.ts); a userId in
+// the query or body is ignored, so nobody can read or write another account. Every op is also
+// checked against this server's prices, the saved wallet and the payout caps.
+//   401 = no / refused token (the client keeps playing from its cache and retries later).
 
 export function railwayRoutes(app: Application) {
   const json = express.json({ limit: "64kb" });
 
   app.get("/api/railway/save", async (req, res) => {
-    const userId = userIdOf(req.query.userId);
-    if (!userId) return res.status(400).json({ error: "userId" });
+    const userId = await authenticate(req.headers.authorization);
+    if (!userId) return res.status(401).json({ error: "auth" });
     try {
       res.json({ progress: await loadSave(userId) });
     } catch (err) {
@@ -34,10 +29,12 @@ export function railwayRoutes(app: Application) {
   });
 
   app.post("/api/railway/ops", json, async (req, res) => {
-    const userId = userIdOf(req.body?.userId);
+    const userId = await authenticate(req.headers.authorization);
+    if (!userId) return res.status(401).json({ error: "auth" });
     const ops = req.body?.ops;
-    if (!userId) return res.status(400).json({ error: "userId" });
     if (!Array.isArray(ops) || ops.length > OPS_PER_CALL) return res.status(400).json({ error: "ops" });
+    // `run:` op ids belong to the crew room's own payouts (CrewRoom.payOut): a client can never send one.
+    if (ops.some((o) => typeof o?.id === "string" && o.id.startsWith("run:"))) return res.status(400).json({ error: "reserved" });
     try {
       res.json(await applyOps(userId, ops));
     } catch (err) {
