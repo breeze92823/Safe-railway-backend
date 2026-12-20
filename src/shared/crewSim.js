@@ -48,6 +48,61 @@ var TRACK = {
     ramp: 1500
   }
 };
+var CANYON = {
+  start: 150,
+  // m ahead of the train where the new route's zone begins
+  ramp: 380,
+  // m over which the walls rise (from flat desert) at the start of the zone
+  reach: 150,
+  // m from the track searched for walls (the desert only looks BLEND_END)
+  halfWidth: 44,
+  // m from the track to the foot of the walls
+  wobble: 0.32,
+  // share the corridor breathes in and out along the line
+  wallRise: 17,
+  // m over which a wall steepens
+  height: [52, 82],
+  // m of wall above the ledge
+  terrace: 3.6,
+  // m: strata steps on the cliffs
+  floorDune: 0.3,
+  // the desert dunes' strength on the canyon floor
+  river: {
+    offset: 26,
+    // m to the side of the track before and after the bridge
+    swing: 72,
+    // m of track the river takes to cross from one side to the other
+    meander: 3.5,
+    // m of wander
+    meanderLen: 64,
+    depth: 6.8,
+    // m the channel is cut below the ledge
+    floor: 4,
+    // m half-width of the flat channel bed
+    bank: 10,
+    // m the banks slope over
+    waterDrop: 5.3,
+    // m the water sits below the track
+    halfWidth: 7.5,
+    // m half-width of the water ribbon
+    bridgeAt: 3650,
+    // m from the zone start to the crossing (between the stations)
+    window: 560,
+    // m of river drawn either side of the train
+    step: 8
+  },
+  bridge: { half: 40, deck: 4.6, girder: 1.5, pier: 10, piers: 7 },
+  colors: {
+    floor: "#c98a5a",
+    floorHigh: "#dba274",
+    wet: "#8a6247",
+    strata: ["#a8472a", "#c4623a", "#d98452", "#e4a870", "#b5532f", "#cf7a48", "#8f3b24"],
+    shade: "#5a2a1e"
+    // the wall's foot (ambient occlusion by colour)
+  },
+  sky: { zenith: "#3b78b8", horizon: "#eab68a", sunColor: "#ffe2bd", hemiGround: "#b8643e", sunElevation: 52 },
+  night: { horizon: "#46304e" }
+};
 var TRAIN = {
   maxSpeed: 26,
   // m/s hard cap (sound and music scale to it)
@@ -301,6 +356,24 @@ var PASSENGERS = {
   talk: { every: [5, 14], time: [1.1, 2.6], greet: 2.6, greetGap: 9 }
   // s: idle chatter now and then; full rigs greet a player who comes within greet m (then wait greetGap s)
 };
+var ATTACKS = {
+  perRun: [1, 4],
+  length: [45, 90],
+  // s
+  riders: [2, 6],
+  warn: [4, 6],
+  // s of warning (dust on the horizon, a shout, the bugle)
+  firstAfter: [40, 90],
+  // s after a departure before one may start (the 1-4 count is per run: RUN, run/run.js)
+  stationClear: 400,
+  // m from any station
+  minSpeed: 4,
+  // m/s: the train must be rolling
+  gap: [70, 150],
+  // s between attacks
+  banner: 2.6
+  // s of "Bandits beaten!"
+};
 var ECONOMY = {
   // Phase 11: routes are data. Nothing in src/ reads routes[0]: ask routes.js (routeById / current).
   // legs: stops to reach (depot -> ... , the last is the end of the line, so legs - 1 boarding stops).
@@ -456,6 +529,11 @@ var UPGRADES = {
   lasso2: { range: 32, railRange: 64, closing: 21, pull: 9 }
   // LASSO.range 24, railRange 54, drag.closing 15, tug.rider.pull 7
 };
+var WEAPONS = {
+  revolver: { rounds: 6, damage: 1, range: 120, interval: 0.12, zoom: 1.6, reloadTime: 1.25, kick: 46, sound: "gunshot" },
+  rifle: { rounds: 5, damage: 2, range: 220, interval: 0.9, zoom: 2.4, reloadTime: 2.1, kick: 75, sound: "rifle", hip: [0.15, -0.2, -0.52], aim: [0, -0.125, -0.46], swap: 0.35 },
+  keys: { cycle: "Digit1", rifle: "Digit3" }
+};
 var PHYSICS = {
   gravity: -22,
   // m/s^2 for dynamic bodies and the player
@@ -576,6 +654,61 @@ var ANIM = {
   },
   transitions: { toLocomotion: 0.14, toAirborne: 0.12, toLanding: 0.06 }
   // s to blend a pose change
+};
+var CREW = {
+  // Soft claims on a shared job (nobody is locked out for good: a claim lapses `ttl` s after its last use).
+  claims: { patch: 3, inspect: 20, rider: 1 },
+  // Personal-bonus points (they only split the 30% personal pool, they are not extra money). Outlaws
+  // caught and bandits dropped already count their bounty / drop value (economy.js).
+  tally: { smooth: 30, greenEvery: 10, green: 6, cleanShovel: 4, rescue: 40 },
+  controlWindow: 8,
+  // s after touching an engine control that a seat counts as the one driving
+  outlawsMax: 4,
+  // the most outlaws a stop can hold (OUTLAWS.perStation): a manifest above this is refused
+  wrongMax: 3,
+  // wrong arrests the room accepts per stop
+  robbedMax: 2,
+  // escaped outlaws that rob the cash box per stop
+  attackExclude: 140,
+  // m either side of the canyon bridge where the room starts no attack
+  hold: 60,
+  // s a dropped player's seat is kept
+  rescue: { after: 1.5, again: 20, gap: 4 }
+  // s a faller must lie before a rope counts; s before the same seat can be 'rescued' again; s between one rescuer's ropes
+};
+var AI = {
+  thinkHz: 4,
+  // decisions per second (the walker moves every frame / sim tick; thinking is cheap and rare)
+  level: "steady",
+  // 'rookie' | 'steady' | 'veteran' (dev override: ?aiLevel=)
+  levels: {
+    rookie: { cruise: 11, stopErr: 5.5, shovelEvery: 3.2, clean: 0.35, doorMiss: 0.14, react: [1.6, 3], detect: 0.5, wrong: 0.4, inspect: [6, 10], aim: 0.16, shotGap: [0.8, 1.4], hammerMiss: 0.3, rescue: [2.6, 4.2], buyAt: 0.55 },
+    steady: { cruise: 13.5, stopErr: 3.6, shovelEvery: 2.5, clean: 0.55, doorMiss: 0.07, react: [1, 2.2], detect: 0.72, wrong: 0.2, inspect: [4.5, 8], aim: 0.28, shotGap: [0.6, 1.1], hammerMiss: 0.18, rescue: [2.2, 3.6], buyAt: 0.8 },
+    veteran: { cruise: 15, stopErr: 2.2, shovelEvery: 2.2, clean: 0.75, doorMiss: 0.03, react: [0.6, 1.4], detect: 0.88, wrong: 0.08, inspect: [3.5, 6], aim: 0.42, shotGap: [0.45, 0.85], hammerMiss: 0.08, rescue: [2, 3], buyAt: 0.9 }
+  },
+  hitsPerDown: 2,
+  // hits that drop one rider
+  brakePlan: 0.55,
+  // m/s^2 the AI plans its stop with (as the dev autopilot)
+  lease: 6,
+  // s a human who touched a job's controls still counts as holding that job
+  hold: 5,
+  // s an AI keeps a job before another one may take it
+  idleBack: 8,
+  // s a job that no human holds must wait before an AI takes it back
+  dwell: { min: 12, max: 45 },
+  // s at a platform: the AI engineer leaves after min once the station job is done, after max whatever
+  pay: { returnShare: 0.5 },
+  // share of an AI seat's computed pay that goes back to the humans; the rest is wages (never paid to an account)
+  sound: { max: 2, every: 0.15 },
+  // AI-sourced voices alive at once; s between two sounds of one kind
+  body: { speed: 2.5, ladder: 1.6 },
+  // m/s walking along the car-space path, climbing
+  personas: [
+    { name: "Dusty", tint: "#c9a27a" },
+    { name: "Mabel", tint: "#b97a8a" },
+    { name: "Hank", tint: "#7a9ab9" }
+  ]
 };
 
 // src/train/engine.js
@@ -884,10 +1017,14 @@ function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.ra
     },
     fare: (n = 1) => (counts.fares += n, gain("fares", route.fare * n)),
     // Arrest bounty by poster tier (0 = lowest this route pays).
-    bounty(tier = 0) {
+    bounty(tier = 0, player = 0) {
       counts.bounties++;
       const t = route.bountyTiers;
-      return gain("bounties", t[clamp2(Math.round(tier), 0, t.length - 1)]);
+      return gain("bounties", t[clamp2(Math.round(tier), 0, t.length - 1)], player);
+    },
+    // Personal-bonus points that are not money (Smooth Stop, green time, clean shovels, rescues).
+    credit(player, points) {
+      if (points > 0 && player >= 0 && player < tally.length) tally[player] += points;
     },
     banditDown(player = 0) {
       counts.bandits++;
@@ -948,7 +1085,8 @@ function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.ra
     towCost: () => Math.min(s.cash, Math.max(cfg.tow.min, Math.round(s.cash * cfg.tow.share))),
     // The books at the end of the run -> the saveable result.
     // seatIds: the seats the payout is split between (co-op: those who rode; default every tally slot).
-    result({ aboard = 0, time = s.time, legs = route.legs, seatIds = null } = {}) {
+    // weights: each seat's share of the TEAM pool (default equal): a player who joined at a later stop earns less of it.
+    result({ aboard = 0, time = s.time, legs = route.legs, seatIds = null, weights = null } = {}) {
       const fullness = clamp2(aboard / route.fullAt, 0, 1);
       const share = clamp2((fullness - 0.5) / 0.5, 0, 1);
       const bonus = Math.round(route.bonus * share);
@@ -962,12 +1100,17 @@ function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.ra
       const n = ids.length;
       const playersOut = [];
       let given = 0;
+      let givenTeam = 0;
+      const wts = ids.map((_, i) => Math.max(0, weights?.[i] ?? 1));
+      const wsum = wts.reduce((a, b) => a + b, 0) || n;
+      if (!(wts.reduce((a, b) => a + b, 0) > 0)) wts.fill(1);
       for (let i = 0; i < n; i++) {
         const last = i === n - 1;
         const share_i = total > 0 ? tally[ids[i]] / total : 1 / n;
         const personalPart = last ? personal - given : Math.round(personal * share_i);
         given += personalPart;
-        const teamPart = last ? team - Math.round(team / n) * (n - 1) : Math.round(team / n);
+        const teamPart = last ? team - givenTeam : Math.round(team * (wts[i] / wsum));
+        givenTeam += teamPart;
         playersOut.push({ id: ids[i], points: Math.round(tally[ids[i]]), team: teamPart, personal: personalPart, total: teamPart + personalPart });
       }
       return {
@@ -1008,13 +1151,464 @@ function gradeAt(s) {
   return (heightAt(s + 1) - heightAt(s - 1)) / 2;
 }
 
+// src/shared/crewAi.js
+var JOB = { none: 0, engine: 1, station: 2, defence: 3 };
+var ACT = { idle: 0, shovel: 1, lever: 2, hammer: 3, aim: 4, point: 5, rope: 6 };
+var ACT_TIME = [0, 0.9, 0.5, 0.45, 0.35, 1.2, 1.5];
+function newView() {
+  return {
+    t: 0,
+    speed: 0,
+    pressure: 0,
+    fire: 0,
+    water: 0,
+    tank: 0,
+    coal: 0,
+    maxCoal: 1,
+    door: false,
+    valve: false,
+    burst: false,
+    patch: null,
+    offset: -999,
+    stopped: false,
+    stopIndex: 0,
+    legsDone: 0,
+    legs: 1,
+    running: false,
+    tow: false,
+    atStop: false,
+    outlaws: -1,
+    arrested: 0,
+    wrong: 0,
+    waiting: 0,
+    // solo: passengers still on the platform to board (the engineer does not pull out on them)
+    attackOn: false,
+    attackId: 0,
+    attackRiders: 0,
+    attackDowns: 0,
+    fallen: 0,
+    // bit per seat lying off the train
+    held: [false, false, false, false],
+    // [_, engine, station, defence]: a human holds the job
+    humans: 0
+  };
+}
+function createCrewAi({ gate, rand = Math.random, level = AI.level, seats = 3 } = {}) {
+  let L = AI.levels[level] ?? AI.levels.steady;
+  const v = newView();
+  const brains = [];
+  const shared = { stationDone: -1 };
+  const urg = new Float64Array(4);
+  let acc = 0;
+  let now = 0;
+  let thinkMs = 0;
+  let thinks = 0;
+  const rr = (a, b) => a + rand() * (b - a);
+  const gauss = () => {
+    let u = 0;
+    while (u === 0) u = rand();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rand());
+  };
+  const M = {
+    throttle: { c: "throttle", v: 0 },
+    brake: { c: "brake", v: 0 },
+    door: { c: "door", on: false },
+    valve: { c: "valve", on: false },
+    whistle: { c: "whistle", on: false },
+    shovel: { c: "shovel", clean: false },
+    hammer: { c: "hammer", seam: 0 },
+    buyCoal: { c: "buyCoal" },
+    loan: { c: "loan" },
+    fire: { c: "fire", gun: "revolver" },
+    down: { c: "down" },
+    arrestOk: { c: "arrest", ok: true },
+    arrestBad: { c: "arrest", ok: false },
+    rescue: { c: "rescue", seat: 0 }
+  };
+  function make(seat) {
+    return {
+      seat,
+      on: false,
+      job: 0,
+      since: 0,
+      readyAt: 0,
+      act: 0,
+      actUntil: 0,
+      // engine
+      fix: 0,
+      lastThr: 9,
+      lastBrk: 9,
+      err: 0,
+      late: false,
+      errStop: -1,
+      leaving: false,
+      shovelAt: 0,
+      doorShutAt: 0,
+      hammerAt: 0,
+      whistleStop: -1,
+      whistleOff: 0,
+      boughtLeg: -1,
+      dwellFrom: -1,
+      dwellStop: -1,
+      venting: false,
+      // station
+      stopLeg: -1,
+      nextAt: 0,
+      idx: 0,
+      missed: 0,
+      wrongAt: -1,
+      wrongDone: true,
+      manifestWait: 0,
+      // defence
+      attackId: -1,
+      engageAt: 0,
+      shotAt: 0,
+      reloadUntil: 0,
+      shots: 0,
+      hits: 0,
+      // rescue
+      rescueAt: -1,
+      rescueSeat: -1,
+      nextRope: 0
+    };
+  }
+  for (let i = 0; i < seats; i++) brains.push(make(i));
+  const act = (b, a) => {
+    b.act = a;
+    b.actUntil = now + ACT_TIME[a];
+  };
+  const send = (b, msg) => gate.command(b.seat, msg);
+  function assign() {
+    urg[1] = v.running && !v.tow ? v.stopped ? 1 : 2 : 0;
+    urg[2] = v.running && v.stopped && v.legsDone < v.legs && shared.stationDone !== v.legsDone ? 2.5 : 0;
+    urg[3] = v.attackOn && v.attackDowns < v.attackRiders ? 4 : 0;
+    for (const b of brains) {
+      if (!b.on || !b.job) continue;
+      if (v.held[b.job] || urg[b.job] <= 0 && now - b.since >= AI.hold) b.job = 0;
+    }
+    for (let pass = 0; pass < 3; pass++) {
+      let best = 0;
+      for (let j = 1; j <= 3; j++) {
+        if (urg[j] <= 0 || v.held[j] || brains.some((b) => b.on && b.job === j)) continue;
+        if (!best || urg[j] > urg[best]) best = j;
+      }
+      if (!best) break;
+      let pick = null;
+      let low = urg[best];
+      for (const b of brains) {
+        if (!b.on) continue;
+        if (b.job === 0) {
+          pick = b;
+          low = -1;
+          break;
+        }
+        const u = urg[b.job];
+        if (u < low && now - b.since >= AI.hold) pick = b, low = u;
+      }
+      if (!pick) break;
+      pick.job = best;
+      pick.since = now;
+      pick.readyAt = now + rr(L.react[0], L.react[1]);
+      pick.lastThr = pick.lastBrk = 9;
+    }
+  }
+  function engine(b) {
+    if (v.burst) return patch(b);
+    const dist = -v.offset + b.err;
+    if (v.stopIndex !== b.errStop) {
+      b.errStop = v.stopIndex;
+      b.err = gauss() * L.stopErr;
+      b.late = rand() < (L.late ?? 0.06);
+      b.leaving = false;
+      b.dwellStop = -1;
+    }
+    if (v.stopped && v.running) {
+      if (b.dwellStop !== v.stopIndex) {
+        b.dwellStop = v.stopIndex;
+        b.dwellFrom = now;
+      }
+      lever(b, 0, 1);
+      if (b.boughtLeg !== v.legsDone && v.atStop) {
+        b.boughtLeg = v.legsDone;
+        if (v.coal < v.maxCoal * L.buyAt) {
+          if (!send(b, M.buyCoal) && v.coal < v.maxCoal * 0.2) send(b, M.loan);
+        }
+      }
+      const waited = now - b.dwellFrom;
+      const done = v.outlaws >= 0 && v.arrested >= v.outlaws || shared.stationDone === v.legsDone || v.held[2] === false && v.outlaws === 0;
+      if (waited >= AI.dwell.max || waited >= AI.dwell.min && done && v.waiting === 0) b.leaving = true;
+      fireAndWater(b);
+      if (!b.leaving) return;
+    }
+    if (!b.leaving && v.offset > 40) b.leaving = true;
+    if (b.leaving && v.offset > 8 && v.stopIndex !== b.errStop) b.leaving = false;
+    if (dist < 250 && dist > 120 && b.whistleStop !== v.stopIndex && !b.leaving) {
+      b.whistleStop = v.stopIndex;
+      M.whistle.on = true;
+      send(b, M.whistle);
+      b.whistleOff = now + 1.1;
+    }
+    if (b.whistleOff && now >= b.whistleOff) {
+      b.whistleOff = 0;
+      M.whistle.on = false;
+      send(b, M.whistle);
+    }
+    const cruise = L.cruise;
+    const plan = b.late ? 0.95 : AI.brakePlan;
+    let target;
+    if (b.leaving) target = cruise;
+    else if (dist > 0) target = Math.min(cruise, Math.sqrt(2 * plan * Math.max(0, dist - 0.6)));
+    else target = 0;
+    let thr;
+    let brk;
+    if (!b.leaving && v.speed < 0.6 && !v.stopped && Math.abs(v.offset) < 40 && Math.abs(v.offset) > STATION.boardWindow - 2) b.fix = v.offset > 0 ? -1 : 1;
+    else if (b.fix && Math.abs(v.offset) < 3) b.fix = 0;
+    if (!b.leaving && b.fix) {
+      thr = b.fix < 0 ? -0.3 : 0.3;
+      brk = 0;
+    } else if (v.speed < target - 0.5) {
+      thr = v.pressure < 0.42 && v.speed < 3 ? 0 : v.pressure < 0.55 ? 1 : 0.8;
+      brk = 0;
+    } else if (v.speed > target + 0.3) {
+      thr = 0;
+      brk = Math.min(1, (v.speed - target) * 0.5 + (target < 3 ? 0.4 : 0.1));
+    } else {
+      thr = 0.25;
+      brk = 0;
+    }
+    lever(b, thr, brk);
+    fireAndWater(b);
+  }
+  function lever(b, thr, brk) {
+    if (Math.abs(thr - b.lastThr) > 0.04) {
+      M.throttle.v = thr;
+      if (send(b, M.throttle)) b.lastThr = thr;
+      act(b, ACT.lever);
+    }
+    if (Math.abs(brk - b.lastBrk) > 0.06) {
+      M.brake.v = brk;
+      if (send(b, M.brake)) b.lastBrk = brk;
+      act(b, ACT.lever);
+    }
+  }
+  function setDoor(b, on) {
+    if (v.door === on) return;
+    M.door.on = on;
+    send(b, M.door);
+    act(b, ACT.lever);
+  }
+  function valveDoor(b, vent) {
+    const wantValve = v.valve ? v.water < 0.9 && v.tank > 0.02 : v.water < 0.55 && v.tank > 0.05;
+    if (wantValve !== v.valve) {
+      M.valve.on = wantValve;
+      send(b, M.valve);
+      act(b, ACT.lever);
+    }
+    const hot = v.pressure > 0.86 || v.door && v.pressure > 0.8;
+    setDoor(b, vent || hot || now < b.doorShutAt);
+  }
+  function fireAndWater(b) {
+    const feed = v.fire < 0.4 && v.coal > 0 && v.pressure < 0.75;
+    if (feed && now >= b.shovelAt) {
+      if (!v.door && rand() >= L.doorMiss) {
+        setDoor(b, true);
+        b.doorShutAt = now + 1.2;
+        return valveDoor(b, true);
+      }
+      M.shovel.clean = rand() < L.clean;
+      send(b, M.shovel);
+      act(b, ACT.shovel);
+      b.shovelAt = now + L.shovelEvery * rr(0.85, 1.25);
+      b.doorShutAt = now + 0.9;
+    }
+    valveDoor(b, false);
+  }
+  function patch(b) {
+    lever(b, 0, 1);
+    const p = v.patch;
+    if (!p || now < b.hammerAt) return;
+    b.hammerAt = now + rr(0.42, 0.7);
+    let i = -1;
+    for (let k = 0; k < p.length; k++) if (p[k] > 0) i = k, k = p.length;
+    if (i < 0) return;
+    if (rand() < L.hammerMiss) i = Math.min(p.length - 1, Math.floor(rand() * p.length));
+    M.hammer.seam = i;
+    send(b, M.hammer);
+    act(b, ACT.hammer);
+  }
+  function station(b) {
+    if (b.stopLeg !== v.legsDone) {
+      b.stopLeg = v.legsDone;
+      b.idx = 0;
+      b.missed = 0;
+      b.manifestWait = 0;
+      b.nextAt = now + rr(2.5, 4);
+      b.wrongDone = rand() >= L.wrong;
+      b.wrongAt = -1;
+    }
+    if (now < b.nextAt || now < b.readyAt) return;
+    if (v.outlaws < 0) {
+      b.manifestWait += 0.25;
+      if (b.manifestWait > 8) shared.stationDone = v.legsDone;
+      return;
+    }
+    if (b.wrongAt < 0) b.wrongAt = Math.floor(rand() * (v.outlaws + 1));
+    if (!b.wrongDone && b.idx + b.missed === b.wrongAt) {
+      b.wrongDone = true;
+      send(b, M.arrestBad);
+      act(b, ACT.point);
+      b.nextAt = now + rr(L.inspect[0], L.inspect[1]);
+      return;
+    }
+    if (b.idx + b.missed >= v.outlaws) {
+      if (b.wrongDone) shared.stationDone = v.legsDone;
+      else b.wrongAt = b.idx + b.missed;
+      return;
+    }
+    if (rand() < L.detect) {
+      send(b, M.arrestOk);
+      b.idx++;
+    } else b.missed++;
+    act(b, ACT.point);
+    b.nextAt = now + rr(L.inspect[0], L.inspect[1]);
+  }
+  function defence(b) {
+    if (!v.attackOn) {
+      b.attackId = -1;
+      return;
+    }
+    if (b.attackId !== v.attackId) {
+      b.attackId = v.attackId;
+      b.engageAt = now + rr(2, 5) + rr(L.react[0], L.react[1]);
+      b.shots = 0;
+      b.hits = 0;
+      b.reloadUntil = 0;
+    }
+    if (now < b.engageAt || now < b.shotAt || now < b.reloadUntil || v.attackDowns >= v.attackRiders) return;
+    if (!send(b, M.fire)) return;
+    act(b, ACT.aim);
+    b.shotAt = now + rr(L.shotGap[0], L.shotGap[1]);
+    if (++b.shots % WEAPONS.revolver.rounds === 0) b.reloadUntil = now + WEAPONS.revolver.reloadTime + 0.4;
+    if (rand() < L.aim && ++b.hits >= AI.hitsPerDown) {
+      b.hits = 0;
+      send(b, M.down);
+    }
+  }
+  function rescue(b) {
+    let seat = -1;
+    for (let s = 0; s < seats; s++) if (s !== b.seat && v.fallen & 1 << s) seat = s;
+    if (seat < 0) {
+      b.rescueAt = -1;
+      return;
+    }
+    if (b.rescueSeat !== seat || b.rescueAt < 0) {
+      b.rescueSeat = seat;
+      b.rescueAt = now + rr(L.rescue[0], L.rescue[1]);
+    }
+    if (now < b.rescueAt || now < b.nextRope) return;
+    M.rescue.seat = seat;
+    if (send(b, M.rescue)) {
+      act(b, ACT.rope);
+      b.nextRope = now + CREW.rescue.gap + 0.5;
+    }
+  }
+  function think(dt) {
+    acc += dt;
+    const step = 1 / AI.thinkHz;
+    if (acc < step) return false;
+    acc = Math.min(acc - step, step);
+    now += step;
+    const t0 = typeof performance !== "undefined" ? performance.now() : 0;
+    gate.fillView(v);
+    now = v.t;
+    assign();
+    for (const b of brains) {
+      if (!b.on) continue;
+      if (now >= b.readyAt) {
+        if (b.job === JOB.engine) engine(b);
+        else if (b.job === JOB.station) station(b);
+        else if (b.job === JOB.defence) defence(b);
+        if (b.job !== JOB.engine) rescue(b);
+      }
+      if (b.act && now >= b.actUntil) b.act = 0;
+    }
+    if (t0) {
+      thinkMs += performance.now() - t0;
+      thinks++;
+    }
+    return true;
+  }
+  return {
+    think,
+    brain: (seat) => brains[seat],
+    // The station job of this stop is finished (every outlaw looked for).
+    stationDone: () => shared.stationDone === v.legsDone,
+    view: v,
+    // Seat i is (or is no longer) played by the AI. Taking a seat from a human starts it idle.
+    enable(seat, on) {
+      const b = brains[seat];
+      if (!b || b.on === on) return;
+      b.on = on;
+      b.job = 0;
+      b.act = 0;
+      b.readyAt = now + (on ? rr(L.react[0], L.react[1]) : 0);
+      b.lastThr = b.lastBrk = 9;
+      b.rescueAt = -1;
+    },
+    setLevel(name) {
+      if (AI.levels[name]) L = AI.levels[name];
+    },
+    get level() {
+      return L;
+    },
+    stats: () => ({ thinks, ms: thinkMs, perThink: thinks ? thinkMs / thinks : 0 }),
+    resetStats() {
+      thinks = 0;
+      thinkMs = 0;
+    },
+    // A new stop / run: the brains forget their per-stop notes.
+    reset() {
+      shared.stationDone = -1;
+      for (let i = 0; i < brains.length; i++) {
+        const on = brains[i].on;
+        brains[i] = make(i);
+        brains[i].on = on;
+      }
+    }
+  };
+}
+function settleAi(result, aiIds, returnShare = AI.pay.returnShare) {
+  const ai = new Set(aiIds);
+  const humans = result.players.filter((p) => !ai.has(p.id));
+  let pool = 0;
+  let wages = 0;
+  for (const p of result.players) {
+    if (!ai.has(p.id)) continue;
+    p.ai = true;
+    const back = Math.round(p.total * returnShare);
+    pool += back;
+    wages += p.total - back;
+  }
+  if (humans.length && pool > 0) {
+    const each = Math.floor(pool / humans.length);
+    humans.forEach((h, i) => {
+      const x = i === 0 ? pool - each * (humans.length - 1) : each;
+      h.personal += x;
+      h.total += x;
+      h.bonusFromAi = x;
+    });
+  } else wages += pool;
+  result.aiPay = { returned: humans.length ? pool : 0, wages };
+  return result;
+}
+
 // src/shared/crewSim.js
 var clamp3 = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
 var PG = PASSENGERS;
 var T = ECONOMY.tow;
 var SHOVEL_GAP = 0.3;
 var SEATS_MAX = 3;
-function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMax = SEATS_MAX } = {}) {
+function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMax = SEATS_MAX, startS = TRAIN.startS, serial = 1, routeStartS = startS } = {}) {
   const route = routeById(routeId);
   const engine = createEngineSim({
     coal: tenderShovels(route, !!upgrades.tender),
@@ -1023,20 +1617,40 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
   });
   const sim = engine.sim;
   const maxCoal = sim.coal;
-  const economy = createEconomy({ route, players: seatsMax, random: rand });
-  const train = { s: TRAIN.startS, speed: 0, accel: 0 };
+  const POOL = seatsMax;
+  const economy = createEconomy({ route, players: seatsMax + 1, random: rand });
+  const train = { s: startS, speed: 0, accel: 0 };
   const tow = { on: false, target: 0 };
   const events = [];
   const emit = (k, d) => events.push(d ? { k, ...d } : { k });
   const seated = /* @__PURE__ */ new Set();
   const lastTouch = new Float64Array(seatsMax).fill(-1e9);
   const lastShovel = new Float64Array(seatsMax).fill(-1e9);
+  const joinLeg = new Int8Array(seatsMax);
+  const greenAcc = new Float64Array(seatsMax);
+  const lastFire = new Float64Array(seatsMax).fill(-1e9);
+  const fallenAt = new Float64Array(seatsMax).fill(-1);
+  const fellEnd = new Float64Array(seatsMax).fill(-1e9);
+  const rescued = new Uint8Array(seatsMax);
+  const onGround = new Uint8Array(seatsMax);
+  const lastRope = new Float64Array(seatsMax).fill(-1e9);
+  const aiRun = new Uint8Array(seatsMax);
+  const aiOwn = new Uint8Array(seatsMax);
+  const handoff = new Uint8Array(seatsMax);
+  const declared = new Int8Array(seatsMax);
+  const lastStation = new Float64Array(seatsMax).fill(-1e9);
+  const lastDefence = new Float64Array(seatsMax).fill(-1e9);
+  let poolWeight = 0;
+  const payee = (s) => handoff[s] ? POOL : s;
+  const claims = /* @__PURE__ */ new Map();
+  let lastDenied = -1;
   let t = 0;
   let engineSeat = -1;
   const st = { s0: 0, index: 0, name: "", stopped: false, arrived: false, offset: 0 };
   let movedSince = false;
   let stillFor = 0;
   let nameIndex = 0;
+  const man = { index: -1, tiers: null, arrested: 0, wrong: 0, robbed: 0 };
   const names = route.stations;
   function levelSpot(from) {
     for (let s = from; s < from + STATION.flatSearch; s += 6) {
@@ -1056,9 +1670,10 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
       nameIndex++;
     }
     st.stopped = st.arrived = false;
+    if (!keep) Object.assign(man, { index: st.index, tiers: null, arrested: 0, wrong: 0, robbed: 0 });
   }
-  place(TRAIN.startS + STATION.first);
-  const run = { state: "running", serial: 1, legsDone: 0, time: 0, departed: false, stall: 0, aboard: PG.startSeated, arriveT: 0, result: null };
+  place(startS === TRAIN.startS ? startS + STATION.first : startS - TRAIN.cab.z + STATION.first);
+  const run = { state: "running", serial, legsDone: 0, time: 0, departed: false, stall: 0, aboard: PG.startSeated, arriveT: 0, result: null };
   const R = route;
   const intIn = ([a, b]) => a + Math.floor(rand() * (b - a + 1));
   const atStop = () => run.state === "running" && st.stopped && run.legsDone < R.legs;
@@ -1084,7 +1699,13 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
   function finish() {
     run.state = "payout";
     const ids = [...seated].sort((a, b) => a - b);
-    run.result = economy.result({ aboard: run.aboard, time: run.time, legs: R.legs, seatIds: ids.length ? ids : [0] });
+    const aiIds = ids.filter((i) => aiOwn[i]);
+    if (economy.tally[POOL] > 0 || poolWeight > 0) {
+      ids.push(POOL);
+      aiIds.push(POOL);
+    }
+    run.result = economy.result({ aboard: run.aboard, time: run.time, legs: R.legs, seatIds: ids.length ? ids : [0], weights: (ids.length ? ids : [0]).map((i) => (i === POOL ? poolWeight : R.legs - joinLeg[i]) / R.legs) });
+    if (aiIds.length) settleAi(run.result, aiIds);
     run.result.at = Date.now();
     emit("payout");
   }
@@ -1106,6 +1727,47 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     tow.target = st.s0 + TRAIN.cab.z;
     run.stall = 0;
   }
+  function tryClaim(key, seat, ttl) {
+    const c = claims.get(key);
+    if (c && c.until > t && c.seat !== seat) {
+      lastDenied = c.seat;
+      return false;
+    }
+    const fresh = !c || c.until <= t || c.seat !== seat;
+    claims.set(key, { seat, until: t + ttl });
+    if (claims.size > 48) {
+      for (const [k, v] of claims) if (v.until <= t) claims.delete(k);
+    }
+    if (fresh) emit("claim", { key, seat });
+    return true;
+  }
+  const rr = (a, b) => a + rand() * (b - a);
+  const atk = { left: rr(...ATTACKS.firstAfter), planned: Math.round(rr(ATTACKS.perRun[0] - 0.49, ATTACKS.perRun[1] + 0.49)), done: 0, active: null, id: 0, rolled: 0 };
+  const bridgeS = route.theme === "canyon" ? routeStartS + CANYON.river.bridgeAt : null;
+  function startAttack(riders = Math.round(rr(ATTACKS.riders[0] - 0.49, ATTACKS.riders[1] + 0.49))) {
+    const length = rr(...ATTACKS.length);
+    atk.active = { id: ++atk.id, riders, downs: 0, until: t + length + ATTACKS.warn[1] };
+    emit("attack", { id: atk.id, riders, length: Math.round(length) });
+  }
+  function endAttack(beaten) {
+    if (!atk.active) return;
+    emit("attackEnd", { id: atk.active.id, beaten, downs: atk.active.downs });
+    atk.active = null;
+    atk.done++;
+    atk.left = rr(...ATTACKS.gap);
+  }
+  function attackTick(dt, cabS) {
+    if (atk.active) {
+      if (t >= atk.active.until) endAttack(false);
+      return;
+    }
+    if (atk.done >= atk.planned || tow.on || st.stopped || Math.abs(train.speed) < ATTACKS.minSpeed) return;
+    if (atk.rolled < ATTACKS.stationClear) return;
+    if (Math.abs(st.s0 - cabS) < ATTACKS.stationClear) return;
+    if (bridgeS !== null && Math.abs(train.s - bridgeS) < CANYON.bridge.half + CREW.attackExclude) return;
+    atk.left -= dt;
+    if (atk.left <= 0) startAttack();
+  }
   function step(dt) {
     t += dt;
     let a = engine.tick(dt, train.speed, gradeAt(train.s));
@@ -1114,6 +1776,14 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     if (Math.abs(train.speed) < 1e-4) train.speed = 0;
     train.accel += (a - train.accel) * Math.min(1, dt * 2);
     train.s += train.speed * dt;
+    if (!st.stopped) atk.rolled += Math.abs(train.speed) * dt;
+    if (engineSeat >= 0 && sim.zone === "green" && !sim.burst && t - lastTouch[engineSeat] <= CREW.controlWindow) {
+      greenAcc[engineSeat] += dt;
+      if (greenAcc[engineSeat] >= CREW.tally.greenEvery) {
+        greenAcc[engineSeat] -= CREW.tally.greenEvery;
+        economy.credit(payee(engineSeat), CREW.tally.green);
+      }
+    }
     const cabS = train.s - TRAIN.cab.z;
     const off = cabS - st.s0;
     st.offset = off;
@@ -1133,6 +1803,11 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
       st.arrived = false;
       run.departed = true;
       emit("depart");
+      atk.rolled = 0;
+      if (man.tiers) {
+        const escaped = man.tiers.length - man.arrested;
+        for (let i = 0; i < escaped && man.robbed < CREW.robbedMax; i++, man.robbed++) emit("robbed", { amount: economy.robbed() });
+      }
     }
     if (off > 650) {
       const old = st.s0;
@@ -1145,7 +1820,10 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
       if (Math.abs(off) <= STATION.window) kind = "smooth", distance = Math.abs(off);
       else if (off > STATION.window && off < 500) kind = "overshoot", distance = off - STATION.window;
       else if (off < -STATION.window && off > -400) kind = "short", distance = -STATION.window - off;
-      if (kind) emit("stop", { kind, distance: +distance.toFixed(2), seat: engineSeat });
+      if (kind) {
+        emit("stop", { kind, distance: +distance.toFixed(2), seat: engineSeat });
+        if (kind === "smooth" && engineSeat >= 0 && t - lastTouch[engineSeat] <= CREW.controlWindow) economy.credit(payee(engineSeat), CREW.tally.smooth);
+      }
     }
     if (run.state === "arrived") {
       run.arriveT += dt;
@@ -1155,6 +1833,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     if (run.state !== "running") return;
     run.time += dt;
     economy.state.time = run.time;
+    attackTick(dt, cabS);
     const speed = Math.abs(train.speed);
     if (!run.departed && speed > RUN.departMin) run.departed = true;
     if (tow.on) return;
@@ -1184,9 +1863,11 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
         return touch(), true;
       }
       case "door":
+        if (sim.doorOpen !== (m.on === true)) emit("door", { seat, on: m.on === true });
         sim.doorOpen = m.on === true;
         return touch(), true;
       case "valve":
+        if (sim.valveOpen !== (m.on === true)) emit("valve", { seat, on: m.on === true });
         sim.valveOpen = m.on === true;
         return touch(), true;
       case "whistle":
@@ -1198,14 +1879,17 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
         lastShovel[seat] = t;
         const r = engine.shovel(m.clean === true);
         touch();
+        if (r === "clean") economy.credit(payee(seat), CREW.tally.cleanShovel);
         emit("shovel", { seat, r });
         return r !== "empty";
       }
       case "hammer": {
         const i = Math.floor(num(m.seam, 0, 31) ?? -1);
         if (i < 0 || !sim.patch) return false;
+        if (!tryClaim("patch", seat, CREW.claims.patch)) return false;
         const left = engine.hammer(i);
         touch();
+        if (left >= 0) emit("hammer", { seat, left });
         return left >= 0;
       }
       case "buyCoal": {
@@ -1222,9 +1906,160 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
         emit("loan", { seat, n });
         return n > 0;
       }
+      case "job": {
+        const j = Math.floor(num(m.j, 0, 3) ?? -1);
+        if (j < 0) return false;
+        declared[seat] = j;
+        emit("job", { seat, j });
+        return true;
+      }
+      case "claim":
+      case "release": {
+        const kind = m.kind;
+        if (!(kind in CREW.claims)) return false;
+        const id = Math.floor(num(m.id, 0, 99) ?? 0);
+        const key = kind === "patch" ? "patch" : `${kind}:${id}`;
+        if (m.c === "release") {
+          if (claims.get(key)?.seat === seat) claims.delete(key);
+          return true;
+        }
+        if (kind === "inspect") lastStation[seat] = t;
+        else if (kind === "rider") lastDefence[seat] = t;
+        return tryClaim(key, seat, CREW.claims[kind]);
+      }
+      case "rescue": {
+        const target = Math.floor(num(m.seat, 0, seatsMax - 1) ?? -1);
+        if (target < 0 || target === seat || !seated.has(target) || fallenAt[target] < 0) return false;
+        if (t - fallenAt[target] < CREW.rescue.after || onGround[seat] || t - lastRope[seat] < CREW.rescue.gap) return false;
+        const first = !rescued[target];
+        rescued[target] = 1;
+        lastRope[seat] = t;
+        if (first) economy.credit(payee(seat), CREW.tally.rescue);
+        emit("rescue", { by: seat, target, paid: first });
+        return true;
+      }
+      case "fire": {
+        const gun = WEAPONS[m.gun] ? m.gun : "";
+        if (!gun || t - lastFire[seat] < WEAPONS[gun].interval * 0.7) return false;
+        lastFire[seat] = t;
+        lastDefence[seat] = t;
+        emit("fire", { seat, gun });
+        return true;
+      }
+      case "manifest": {
+        if (man.tiers || !Array.isArray(m.tiers) || m.tiers.length > CREW.outlawsMax) return false;
+        const top = route.bountyTiers.length - 1;
+        const tiers = m.tiers.map((x) => Math.floor(clamp3(typeof x === "number" && Number.isFinite(x) ? x : 0, 0, top)));
+        man.tiers = tiers;
+        return true;
+      }
+      case "arrest": {
+        lastStation[seat] = t;
+        if (!st.stopped || !man.tiers || run.state !== "running") return false;
+        if (m.ok === true) {
+          if (man.arrested >= man.tiers.length) return false;
+          const amount = economy.bounty(man.tiers[man.arrested++], payee(seat));
+          emit("bounty", { seat, amount });
+          return true;
+        }
+        if (man.wrong >= CREW.wrongMax) return false;
+        man.wrong++;
+        emit("penalty", { seat, amount: economy.wrongArrest() });
+        return true;
+      }
+      case "down": {
+        const a = atk.active;
+        if (!a || a.downs >= a.riders) return false;
+        a.downs++;
+        lastDefence[seat] = t;
+        economy.banditDown(payee(seat));
+        emit("down", { seat });
+        if (a.downs >= a.riders) endAttack(true);
+        return true;
+      }
       default:
         return false;
     }
+  }
+  function retire(i) {
+    economy.tally[POOL] += economy.tally[i];
+    economy.tally[i] = 0;
+    poolWeight += Math.max(0, run.legsDone - joinLeg[i]);
+    joinLeg[i] = run.legsDone;
+    greenAcc[i] = 0;
+  }
+  function setMode(i, mode) {
+    if (!(i >= 0 && i < seatsMax)) return;
+    if (!seated.has(i)) joinLeg[i] = run.legsDone;
+    seated.add(i);
+    if (mode === "human") {
+      if (aiRun[i]) {
+        lastTouch[i] = lastStation[i] = lastDefence[i] = -1e9;
+        if (engineSeat === i) engineSeat = -1;
+      }
+      aiRun[i] = aiOwn[i] = handoff[i] = 0;
+    } else if (mode === "standin") {
+      aiRun[i] = 1;
+      aiOwn[i] = handoff[i] = 0;
+    } else if (mode === "ai") {
+      if (!aiOwn[i] && run.legsDone + economy.tally[i] > 0) retire(i);
+      aiRun[i] = aiOwn[i] = 1;
+      handoff[i] = 0;
+      declared[i] = 0;
+    } else if (mode === "handoff") {
+      if (aiOwn[i] && !handoff[i]) retire(i);
+      aiRun[i] = aiOwn[i] = handoff[i] = 1;
+      joinLeg[i] = run.legsDone;
+    }
+  }
+  const humanActive = (arr, seat) => t - arr[seat] < AI.lease;
+  function heldBy(job) {
+    for (let s = 0; s < seatsMax; s++) {
+      if (!seated.has(s) || aiRun[s]) continue;
+      if (declared[s] === job) return true;
+      if (job === 1 ? humanActive(lastTouch, s) : job === 2 ? humanActive(lastStation, s) : humanActive(lastDefence, s)) return true;
+    }
+    return false;
+  }
+  function fillView(v) {
+    v.t = t;
+    v.speed = train.speed;
+    v.pressure = sim.pressure;
+    v.fire = sim.fire;
+    v.water = sim.water;
+    v.tank = sim.tank;
+    v.coal = sim.coal;
+    v.maxCoal = maxCoal;
+    v.door = sim.doorOpen;
+    v.valve = sim.valveOpen;
+    v.burst = sim.burst;
+    v.patch = sim.patch ? sim.patch.seams : null;
+    v.offset = st.offset;
+    v.stopped = st.stopped;
+    v.stopIndex = st.index;
+    v.legsDone = run.legsDone;
+    v.legs = R.legs;
+    v.running = run.state === "running";
+    v.tow = tow.on;
+    v.atStop = atStop();
+    v.outlaws = man.tiers ? man.tiers.length : -1;
+    v.arrested = man.arrested;
+    v.wrong = man.wrong;
+    const a = atk.active;
+    v.attackOn = !!a;
+    v.attackId = a ? a.id : 0;
+    v.attackRiders = a ? a.riders : 0;
+    v.attackDowns = a ? a.downs : 0;
+    let mask = 0;
+    let humans = 0;
+    for (let s = 0; s < seatsMax; s++) {
+      if (fallenAt[s] >= 0) mask |= 1 << s;
+      if (seated.has(s) && !aiRun[s]) humans++;
+    }
+    v.fallen = mask;
+    v.humans = humans;
+    const grace = humans > 0 && t < AI.idleBack;
+    for (let j = 1; j <= 3; j++) v.held[j] = grace || heldBy(j);
   }
   function snapshot() {
     return {
@@ -1239,9 +2074,12 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
         w: +sim.water.toFixed(3),
         k: +sim.tank.toFixed(3),
         c: +sim.coal.toFixed(1),
+        tt: sim.throttleTarget,
         th: +sim.throttle.toFixed(3),
+        bt: sim.brakeTarget,
         br: +sim.brake.toFixed(3),
         bf: +sim.brakeForce.toFixed(3),
+        wh: sim.whistle ? 1 : 0,
         d: sim.doorOpen ? 1 : 0,
         vl: sim.valveOpen ? 1 : 0,
         wn: +sim.warning.toFixed(2),
@@ -1262,7 +2100,41 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     step,
     command,
     snapshot,
-    seat: (i) => seated.add(i),
+    seat: (i) => {
+      if (!seated.has(i)) joinLeg[i] = run.legsDone;
+      seated.add(i);
+    },
+    setMode,
+    fillView,
+    isAi: (i) => aiRun[i] === 1,
+    isAiOwned: (i) => aiOwn[i] === 1,
+    isHandoff: (i) => handoff[i] === 1,
+    jobOf: (i) => declared[i],
+    POOL,
+    get lastDenied() {
+      return lastDenied;
+    },
+    attack: atk,
+    manifest: man,
+    // The room reports each validated pose: is this seat off the train? (A faller lies on the ground while the train pulls away.)
+    noteGround(seat, ground) {
+      if (!(seat >= 0 && seat < seatsMax)) return;
+      onGround[seat] = ground ? 1 : 0;
+      if (ground && Math.abs(train.speed) > 3 && fallenAt[seat] < 0 && t - fellEnd[seat] >= CREW.rescue.again) {
+        fallenAt[seat] = t;
+        rescued[seat] = 0;
+        emit("fell", { seat });
+      } else if (!ground && fallenAt[seat] >= 0) {
+        fallenAt[seat] = -1;
+        fellEnd[seat] = t;
+      }
+    },
+    isFallen: (seat) => fallenAt[seat] >= 0,
+    // Dev/test only: an attack now.
+    devAttack: (riders = 3) => startAttack(riders),
+    // The train's last car index (the engine is car 0): poses are bounded to it.
+    maxCar: 3,
+    // engine, tender, two coaches
     get time() {
       return t;
     },
@@ -1270,18 +2142,412 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
       return engineSeat;
     },
     lastTouch,
+    // Dev/test only (the room gates it): end the run now with n aboard after `seconds`.
+    devFinish(aboard = 10, seconds = 0) {
+      if (run.state !== "running") return;
+      if (seconds) run.time = seconds;
+      run.aboard = aboard;
+      run.legsDone = R.legs;
+      run.state = "arrived";
+      run.arriveT = RUN.arriveDelay;
+      emit("arrived");
+    },
     drainEvents() {
       return events.splice(0, events.length);
     },
     heightAt
   };
 }
+
+// src/shared/wire.js
+var POSE_MAX = 16;
+var clamp4 = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
+var q8 = (v) => clamp4(Math.round(v * 255), 0, 255);
+var TAU = Math.PI * 2;
+var STATE_CODE = { running: 0, arrived: 1, payout: 2 };
+var STATE_NAME = ["running", "arrived", "payout"];
+function writePose(dv, o, p) {
+  const ground = (p.flags & 16) !== 0;
+  dv.setUint8(o, p.flags & 255);
+  if (ground) {
+    dv.setInt32(o + 1, clamp4(Math.round(p.x * 100), -2e9, 2e9), true);
+    dv.setInt32(o + 5, clamp4(Math.round(p.z * 100), -2e9, 2e9), true);
+    dv.setInt16(o + 9, clamp4(Math.round(p.y * 100), -32768, 32767), true);
+    o += 11;
+  } else {
+    dv.setUint8(o + 1, clamp4(p.car | 0, 0, 31));
+    dv.setInt16(o + 2, clamp4(Math.round(p.x * 100), -32768, 32767), true);
+    dv.setInt16(o + 4, clamp4(Math.round(p.y * 100), -32768, 32767), true);
+    dv.setInt16(o + 6, clamp4(Math.round(p.z * 100), -32768, 32767), true);
+    o += 8;
+  }
+  const turns = (p.yaw / TAU % 1 + 1) % 1;
+  dv.setUint8(o, Math.round(turns * 256) & 255);
+  dv.setUint8(o + 1, clamp4(Math.round(p.speed * 10), 0, 255));
+  return o + 2;
+}
+var poseSize = (flags) => (flags & 16) !== 0 ? 13 : 10;
+function readPose(dv, o, out) {
+  if (o + 10 > dv.byteLength) return -1;
+  const flags = dv.getUint8(o) & 255;
+  if (o + poseSize(flags) > dv.byteLength) return -1;
+  out.flags = flags;
+  if (flags & 16) {
+    out.car = 255;
+    out.x = dv.getInt32(o + 1, true) / 100;
+    out.z = dv.getInt32(o + 5, true) / 100;
+    out.y = dv.getInt16(o + 9, true) / 100;
+    o += 11;
+  } else {
+    out.car = dv.getUint8(o + 1);
+    out.x = dv.getInt16(o + 2, true) / 100;
+    out.y = dv.getInt16(o + 4, true) / 100;
+    out.z = dv.getInt16(o + 6, true) / 100;
+    o += 8;
+  }
+  out.yaw = dv.getUint8(o) / 256 * TAU;
+  out.speed = dv.getUint8(o + 1) / 10;
+  return o + 2;
+}
+function encodeSnap(buf, snap, poses) {
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  let o = 0;
+  dv.setUint8(o++, 1);
+  dv.setUint32(o, Math.round(snap.t * 1e3) >>> 0, true), o += 4;
+  dv.setFloat64(o, snap.s, true), o += 8;
+  dv.setFloat32(o, snap.v, true), o += 4;
+  dv.setFloat32(o, snap.a, true), o += 4;
+  const e = snap.e;
+  dv.setUint16(o, Math.round(clamp4(e.p, 0, 1) * 65535), true), o += 2;
+  for (const v of [e.f, e.h, e.w, e.k]) dv.setUint8(o++, q8(v));
+  dv.setUint16(o, clamp4(Math.round(e.c * 10), 0, 65535), true), o += 2;
+  dv.setInt8(o++, clamp4(Math.round(e.tt * 100), -127, 127));
+  dv.setInt8(o++, clamp4(Math.round(e.th * 100), -127, 127));
+  dv.setUint8(o++, q8(e.bt));
+  dv.setUint8(o++, q8(e.br));
+  dv.setUint8(o++, q8(e.bf));
+  dv.setUint8(o++, (e.d ? 1 : 0) | (e.vl ? 2 : 0) | (e.bu ? 4 : 0) | (e.wh ? 8 : 0) | (e.pt ? 16 : 0));
+  dv.setUint8(o++, clamp4(Math.round(e.wn * 10), 0, 255));
+  if (e.pt) {
+    dv.setUint8(o++, clamp4(Math.round(e.pt.time), 0, 255));
+    dv.setUint8(o++, e.pt.seams.length);
+    for (const h of e.pt.seams) dv.setUint8(o++, clamp4(h, 0, 255));
+  }
+  const r = snap.run;
+  dv.setUint8(o++, STATE_CODE[r.state] ?? 0);
+  dv.setUint8(o++, r.leg);
+  dv.setUint8(o++, r.legs);
+  dv.setInt32(o, r.cash | 0, true), o += 4;
+  dv.setUint8(o++, clamp4(r.aboard, 0, 255));
+  dv.setUint8(o++, clamp4(Math.round(r.stall), 0, 255));
+  dv.setUint8(o++, r.tow ? 1 : 0);
+  dv.setUint8(o++, r.serial & 255);
+  dv.setFloat32(o, snap.st.s0, true), o += 4;
+  dv.setUint8(o++, snap.st.i & 255);
+  dv.setUint8(o++, snap.st.stopped ? 1 : 0);
+  let mask = 0;
+  for (let i = 0; i < 3; i++) if (poses?.[i]) mask |= 1 << i;
+  dv.setUint8(o++, mask);
+  for (let i = 0; i < 3; i++) {
+    const p = poses?.[i];
+    if (!p) continue;
+    buf.set(p, o);
+    o += p.length;
+  }
+  return o;
+}
+function decodeSnap(bytes, out) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (dv.byteLength < 54 || dv.getUint8(0) !== 1) return false;
+  let o = 1;
+  out.t = dv.getUint32(o, true) / 1e3, o += 4;
+  out.s = dv.getFloat64(o, true), o += 8;
+  out.v = dv.getFloat32(o, true), o += 4;
+  out.a = dv.getFloat32(o, true), o += 4;
+  const e = out.e;
+  e.p = dv.getUint16(o, true) / 65535, o += 2;
+  e.f = dv.getUint8(o++) / 255;
+  e.h = dv.getUint8(o++) / 255;
+  e.w = dv.getUint8(o++) / 255;
+  e.k = dv.getUint8(o++) / 255;
+  e.c = dv.getUint16(o, true) / 10, o += 2;
+  e.tt = dv.getInt8(o++) / 100;
+  e.th = dv.getInt8(o++) / 100;
+  e.bt = dv.getUint8(o++) / 255;
+  e.br = dv.getUint8(o++) / 255;
+  e.bf = dv.getUint8(o++) / 255;
+  const fl = dv.getUint8(o++);
+  e.d = (fl & 1) !== 0;
+  e.vl = (fl & 2) !== 0;
+  e.bu = (fl & 4) !== 0;
+  e.wh = (fl & 8) !== 0;
+  e.wn = dv.getUint8(o++) / 10;
+  e.pt = null;
+  if (fl & 16) {
+    const time = dv.getUint8(o++);
+    const n = dv.getUint8(o++);
+    if (n > 8) return false;
+    const seams = e.ptSeams;
+    seams.length = n;
+    for (let i = 0; i < n; i++) seams[i] = dv.getUint8(o++);
+    e.ptTime = time;
+    e.pt = seams;
+  }
+  const r = out.run;
+  r.state = STATE_NAME[dv.getUint8(o++)] ?? "running";
+  r.leg = dv.getUint8(o++);
+  r.legs = dv.getUint8(o++);
+  r.cash = dv.getInt32(o, true), o += 4;
+  r.aboard = dv.getUint8(o++);
+  r.stall = dv.getUint8(o++);
+  r.tow = dv.getUint8(o++) & 1;
+  r.serial = dv.getUint8(o++);
+  out.st.s0 = dv.getFloat32(o, true), o += 4;
+  out.st.i = dv.getUint8(o++);
+  out.st.stopped = dv.getUint8(o++);
+  const mask = dv.getUint8(o++);
+  for (let i = 0; i < 3; i++) {
+    const p = out.poses[i];
+    p.on = (mask & 1 << i) !== 0;
+    if (!p.on) continue;
+    o = readPose(dv, o, p);
+    if (o < 0) return false;
+  }
+  return true;
+}
+function newSnap() {
+  const pose = () => ({ on: false, flags: 0, car: 0, x: 0, y: 0, z: 0, yaw: 0, speed: 0 });
+  return {
+    t: 0,
+    s: 0,
+    v: 0,
+    a: 0,
+    e: { p: 0, f: 0, h: 0, w: 0, k: 0, c: 0, tt: 0, th: 0, bt: 0, br: 0, bf: 0, d: false, vl: false, bu: false, wh: false, wn: 0, pt: null, ptSeams: [], ptTime: 0 },
+    run: { state: "running", leg: 0, legs: 0, cash: 0, aboard: 0, stall: 0, tow: 0, serial: 0 },
+    st: { s0: 0, i: 0, stopped: 0 },
+    poses: [pose(), pose(), pose()]
+  };
+}
+var tmpPose = { flags: 0, car: 0, x: 0, y: 0, z: 0, yaw: 0, speed: 0 };
+function decodePoseBytes(bytes, maxCar = 3) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const end = readPose(dv, 0, tmpPose);
+  if (end < 0 || end !== bytes.length) return null;
+  tmpPose.flags &= 31;
+  if (!(tmpPose.flags & 16)) {
+    if (tmpPose.car > maxCar) return null;
+    if (Math.abs(tmpPose.x) > 20 || Math.abs(tmpPose.z) > 40 || tmpPose.y < -5 || tmpPose.y > 12) return null;
+  }
+  const out = new Uint8Array(POSE_MAX);
+  const n = writePose(new DataView(out.buffer), 0, tmpPose);
+  return out.slice(0, n);
+}
+
+// src/shared/aiBody.js
+var NODES = [
+  [0, 0.3, 1.65, 3.2],
+  // 0  cab at the controls (engine job)
+  [0, 0, 1.65, 5.3],
+  // 1  engine rear plate
+  [1, 0, 1.31, -4],
+  // 2  tender front plate
+  [1, 0, 2.65, -2.9],
+  // 3  over the coal
+  [1, 0, 2.95, 0.5],
+  // 4  tank lid
+  [1, 0, 2.95, 3.2],
+  // 5  tank lid, rear
+  [1, 0, 1.31, 4],
+  // 6  tender rear plate
+  [2, 0, 1.41, -7.7],
+  // 7  coach 2 front platform
+  [2, 0, 1.41, -6.2],
+  // 8  coach 2 door
+  [2, 0, 1.41, -4.8],
+  // 9  coach 2 aisle (station job)
+  [2, 0, 1.41, 0],
+  // 10 coach 2 middle
+  [2, 1, 1.41, -6.75],
+  // 11 ladder foot
+  [2, 1, 3.72, -6.45],
+  // 12 ladder top
+  [2, 0, 3.72, -5.4],
+  // 13 roof
+  [2, 0, 4.16, -2],
+  // 14 roof ridge (defence job)
+  [2, 0, 1.41, 7.5],
+  // 15 coach 2 rear platform
+  [3, 0, 1.41, -7.6],
+  // 16 coach 3 front platform
+  [3, 0, 1.41, -2],
+  // 17 coach 3 aisle (idle)
+  [3, 0, 1.41, 2.5]
+  // 18 coach 3 rear (idle)
+];
+var EDGES = [
+  [0, 1, 0],
+  [1, 2, 1],
+  [2, 3, 0],
+  [3, 4, 0],
+  [4, 5, 0],
+  [5, 6, 0],
+  [6, 7, 1],
+  [7, 8, 0],
+  [8, 9, 0],
+  [9, 10, 0],
+  [8, 11, 0],
+  [11, 12, 2],
+  [12, 13, 0],
+  [13, 14, 0],
+  [10, 15, 0],
+  [15, 16, 1],
+  [16, 17, 0],
+  [17, 18, 0]
+];
+var N = NODES.length;
+var ANCHOR = { [JOB.engine]: 0, [JOB.station]: 9, [JOB.defence]: 14 };
+var IDLE = [18, 10, 17];
+var FACE = { 0: Math.PI, 9: -Math.PI / 2, 14: Math.PI / 2 };
+var edgeOf = new Int8Array(N * N).fill(-1);
+var adj = Array.from({ length: N }, () => []);
+EDGES.forEach(([a, b], i) => {
+  edgeOf[a * N + b] = edgeOf[b * N + a] = i;
+  adj[a].push(b);
+  adj[b].push(a);
+});
+var HOP = new Int8Array(N * N).fill(-1);
+for (let to = 0; to < N; to++) {
+  const prev = new Int8Array(N).fill(-2);
+  const q = [to];
+  prev[to] = -1;
+  for (let h = 0; h < q.length; h++) for (const n of adj[q[h]]) if (prev[n] === -2) prev[n] = q[h], q.push(n);
+  for (let from = 0; from < N; from++) if (prev[from] >= 0) HOP[from * N + to] = prev[from];
+}
+function createAiBody(seat) {
+  const b = {
+    seat,
+    on: false,
+    at: IDLE[seat % 3],
+    car: 0,
+    x: 0,
+    y: 0,
+    z: 0,
+    yaw: 0,
+    speed: 0,
+    climbing: false,
+    dest: IDLE[seat % 3],
+    hopTo: -1
+  };
+  function place(n) {
+    const p = NODES[n];
+    b.at = n;
+    b.car = p[0];
+    b.x = p[1];
+    b.y = p[2];
+    b.z = p[3];
+  }
+  place(b.at);
+  b.show = (node = IDLE[seat % 3]) => {
+    place(node);
+    b.on = true;
+    b.speed = 0;
+  };
+  b.hide = () => {
+    b.on = false;
+    b.speed = 0;
+  };
+  b.update = (dt, job, doing) => {
+    if (!b.on) return;
+    const want = job ? ANCHOR[job] : IDLE[seat % 3];
+    b.dest = want;
+    b.speed = 0;
+    b.climbing = false;
+    let budget = dt;
+    for (let guard = 0; guard < 4 && b.at !== b.dest; guard++) {
+      const next = HOP[b.at * N + b.dest];
+      if (next < 0) break;
+      const e = EDGES[edgeOf[b.at * N + next]];
+      const q = NODES[next];
+      if (e[2] === 1) {
+        place(next);
+        continue;
+      }
+      const dx = q[1] - b.x;
+      const dy = q[2] - b.y;
+      const dz = q[3] - b.z;
+      const dist = Math.hypot(dx, dy, dz);
+      const sp = e[2] === 2 ? AI.body.ladder : AI.body.speed;
+      const step = sp * budget;
+      if (dist > 1e-4) {
+        const flat = Math.hypot(dx, dz);
+        if (flat > 0.05) {
+          const want2 = Math.atan2(dx, dz);
+          let d = want2 - b.yaw;
+          d = Math.atan2(Math.sin(d), Math.cos(d));
+          b.yaw += d * Math.min(1, dt * 10);
+        }
+      }
+      b.speed = sp;
+      b.climbing = e[2] === 2;
+      if (step >= dist) {
+        budget -= dist / sp;
+        place(next);
+        b.speed = budget > 0 ? sp : 0;
+        if (budget <= 0) break;
+      } else {
+        b.x += dx / dist * step;
+        b.y += dy / dist * step;
+        b.z += dz / dist * step;
+        break;
+      }
+    }
+    if (b.at === b.dest) {
+      b.speed = 0;
+      const f = FACE[b.dest];
+      const face = f === void 0 ? 0 : f;
+      let d = face - b.yaw;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      b.yaw += d * Math.min(1, dt * 6);
+    }
+  };
+  b.arrived = () => b.at === b.dest;
+  b.pose = (out, act = ACT.idle) => {
+    out.flags = (b.climbing ? 4 : 8) | (act & 7) << 5;
+    out.car = b.car;
+    out.x = b.x;
+    out.y = b.y;
+    out.z = b.z;
+    out.yaw = b.yaw;
+    out.speed = b.speed;
+    return out;
+  };
+  return b;
+}
+var AI_NODES = NODES;
 export {
+  ACT,
+  AI,
+  AI_NODES,
+  CREW,
   ECONOMY,
+  JOB,
+  POSE_MAX,
   ROUTES,
   SHOP,
   UPGRADES,
+  WEAPONS,
+  createAiBody,
+  createCrewAi,
   createCrewSim,
+  decodePoseBytes,
+  decodeSnap,
+  encodeSnap,
+  newSnap,
+  newView,
+  poseSize,
+  readPose,
   routeById,
-  tenderShovels
+  settleAi,
+  tenderShovels,
+  writePose
 };

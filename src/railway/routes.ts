@@ -34,7 +34,8 @@ export function railwayRoutes(app: Application) {
     const ops = req.body?.ops;
     if (!Array.isArray(ops) || ops.length > OPS_PER_CALL) return res.status(400).json({ error: "ops" });
     // `run:` op ids belong to the crew room's own payouts (CrewRoom.payOut): a client can never send one.
-    if (ops.some((o) => typeof o?.id === "string" && o.id.startsWith("run:"))) return res.status(400).json({ error: "reserved" });
+    // (`chip:` ids and the chip_* kinds are the room's too: one account never writes another's save.)
+    if (ops.some((o) => (typeof o?.id === "string" && /^(run|chip):/.test(o.id)) || (typeof o?.kind === "string" && o.kind.startsWith("chip_")))) return res.status(400).json({ error: "reserved" });
     try {
       res.json(await applyOps(userId, ops));
     } catch (err) {

@@ -150,7 +150,9 @@ export function clean(raw: any): Progress {
   return out;
 }
 
-const owns = (p: Progress, id: string) => (ITEM.get(id)?.train ? !!p.train[id] : p.owned.includes(id));
+// A train upgrade is owned once the crew's chip-ins (`paid`, by who) add up to its price.
+export const paidOf = (p: Progress, id: string) => Object.values(p.train[id]?.paid ?? {}).reduce((a, b) => a + b, 0);
+export const owns = (p: Progress, id: string) => (ITEM.get(id)?.train ? paidOf(p, id) >= ITEM.get(id)!.price : p.owned.includes(id));
 
 // What a run pays one player, if the books add up and the player is in them; else -1.
 export function payoutOf(run: any, player = 0): number {
@@ -239,12 +241,39 @@ export function applyOp(p: Progress, op: any, clock: Clock, who = "me"): Result 
       if (!it) return { id, ok: false, reason: "item" };
       if (owns(p, it.id)) return { id, ok: false, reason: "owned" };
       if (it.id === "tender" && Object.values(ROUTES).some((r) => Math.round(r.shovelsPerLeg * TENDER.legs) > Math.floor(r.shovelsPerLeg * TENDER.maxLegs + 1e-6))) return { id, ok: false, reason: "cap" };
-      if (p.wallet < it.price) return { id, ok: false, reason: "funds" };
-      p.wallet -= it.price;
-      if (it.train) p.train[it.id] = { paid: { [who]: it.price } };
+      // A train upgrade part-paid by the crew costs only what is left.
+      const cost = it.train ? it.price - paidOf(p, it.id) : it.price;
+      if (p.wallet < cost) return { id, ok: false, reason: "funds" };
+      p.wallet -= cost;
+      if (it.train) p.train[it.id] = { paid: { ...(p.train[it.id]?.paid ?? {}), [who]: (p.train[it.id]?.paid?.[who] ?? 0) + cost } };
       else p.owned.push(it.id);
       if (it.slot) p.equipped[it.slot] = it.id;
-      return done({ id, ok: true, delta: -it.price });
+      return done({ id, ok: true, delta: -cost });
+    }
+    // --- Crew chip-in (Phase 13d). Only the crew room sends these (ids `chip:`; routes.ts refuses them from clients). ---
+    // chip_out: the contributor pays; chip_in: the train's owner records it; chip_refund: a chip_in that failed.
+    case "chip_out": {
+      const amount = int(op.amount, 0, 1e9);
+      if (!ITEM.get(str(op.item))?.train || amount <= 0) return { id, ok: false, reason: "item" };
+      if (p.wallet < amount) return { id, ok: false, reason: "funds" };
+      p.wallet -= amount;
+      return done({ id, ok: true, delta: -amount });
+    }
+    case "chip_in": {
+      const it = ITEM.get(str(op.item));
+      const amount = int(op.amount, 0, 1e9);
+      if (!it?.train || amount <= 0) return { id, ok: false, reason: "item" };
+      if (it.id === "tender" && Object.values(ROUTES).some((r) => Math.round(r.shovelsPerLeg * TENDER.legs) > Math.floor(r.shovelsPerLeg * TENDER.maxLegs + 1e-6))) return { id, ok: false, reason: "cap" };
+      if (amount > it.price - paidOf(p, it.id)) return { id, ok: false, reason: "done" }; // already paid up (or paid meanwhile)
+      const from = str(op.from, 64) || "crew";
+      p.train[it.id] = { paid: { ...(p.train[it.id]?.paid ?? {}), [from]: (p.train[it.id]?.paid?.[from] ?? 0) + amount } };
+      return done({ id, ok: true, delta: 0 });
+    }
+    case "chip_refund": {
+      const amount = int(op.amount, 0, 1e9);
+      if (amount <= 0) return { id, ok: false, reason: "item" };
+      p.wallet += amount;
+      return done({ id, ok: true, delta: amount });
     }
     case "equip": {
       const it = ITEM.get(str(op.item));
