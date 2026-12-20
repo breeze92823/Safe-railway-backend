@@ -103,6 +103,80 @@ var CANYON = {
   sky: { zenith: "#3b78b8", horizon: "#eab68a", sunColor: "#ffe2bd", hemiGround: "#b8643e", sunElevation: 52 },
   night: { horizon: "#46304e" }
 };
+var FEATURES = {
+  warn: 3,
+  // s of warning bell before a portal (the player's speed decides the distance)
+  portalMin: 24,
+  // m: the bell never rings closer than this
+  lintel: 5,
+  // m above the rail: the portal beam. A standing player on a roof is 5.4 m tall at the head, ducking 4.75
+  avoid: 130,
+  // m of clear line either side of a tunnel or limit zone: no station, no attack start, no hazard start
+  roofTop: 3.6,
+  // m: the roof walk surface above the rail tops
+  limit: { sign: 420, over: 0.6, perSec: 3, cap: 45, grace: 1.2 },
+  // sign distance (m); m/s over before it counts; $ per second over; the most one crossing costs; s of grace after entering
+  mound: { height: 7.5, width: 40, taper: 30 }
+  // the hill over a tunnel (terrain.js)
+};
+var THEMES = {
+  start: 150,
+  ramp: 380,
+  reach: 210,
+  // m from the track the terrain looks for the line (relief grows with the distance up to here)
+  hills: {
+    // Silver Hills: rolling green-grey hills, pines, spoil heaps and headframes of old mines.
+    relief: { amp: 20, scale: 120, clear: 34, rise: 90 },
+    ground: { low: "#7f8466", high: "#a39a74", rock: "#77736a", bed: "#7a6b58" },
+    sky: { zenith: "#4a82b8", horizon: "#d8c8a8", sunColor: "#fff0d4", hemiGround: "#8a7a5a", sunElevation: 50 },
+    night: { horizon: "#2c3248" },
+    kinds: { pine: 10, rock: 6, scrub: 14, spoil: 2, headframe: 1 },
+    colors: { pine: ["#2f5a3a", "#3a6a40", "#27503a"], rock: ["#8a8a86", "#a09a90", "#76726c"], scrub: ["#7a8248", "#8f9456", "#6b7240"], spoil: ["#8c8a86", "#a8a49c"], headframe: ["#6b4a30"] },
+    ring: { count: 16, radius: 780, height: [70, 170], width: [200, 420], color: "#6f8070", tint: "#c9d2d6", nightTint: "#10141f" },
+    tunnels: [{ at: 700, len: 160 }, { at: 2500, len: 260 }, { at: 4300, len: 200 }, { at: 5600, len: 140 }]
+    // m from the zone start
+  },
+  trestle: {
+    // High Trestle Line: pine ridges and a gorge the line crosses on a 60 m trestle.
+    relief: { amp: 16, scale: 150, clear: 30, rise: 80 },
+    ground: { low: "#6f7f5a", high: "#968f6a", rock: "#7d7468", bed: "#7a6b58" },
+    sky: { zenith: "#3f7cc0", horizon: "#c9d6d0", sunColor: "#fff4dc", hemiGround: "#6c7a58", sunElevation: 56 },
+    night: { horizon: "#27304a" },
+    kinds: { pine: 14, rock: 5, scrub: 12 },
+    colors: { pine: ["#2a5236", "#356440", "#234a30"], rock: ["#85807a", "#a09a8c", "#6e6a62"], scrub: ["#74804a", "#8a9458", "#646e3c"] },
+    ring: { count: 16, radius: 800, height: [90, 200], width: [220, 460], color: "#62786e", tint: "#cbd8dc", nightTint: "#0f1520" },
+    limit: { at: 3300, half: 74, speed: 9 },
+    // the trestle: the bridge speed limit (m/s) holds between at-half and at+half
+    gorge: { at: 3300, half: 74, depth: 60, reach: 150, trestle: { half: 74, bents: 9, deck: 4.4 } }
+    // m from the zone start; trestle half-length; depth below the rail
+  },
+  pass: {
+    // Thunder Pass: high ridges, snow above the tree line, a cold sky.
+    relief: { amp: 46, scale: 170, clear: 30, rise: 70 },
+    ground: { low: "#c9d2d8", high: "#f1f5f8", rock: "#6c7078", bed: "#8e8a86" },
+    sky: { zenith: "#5a7fa8", horizon: "#d6dde6", sunColor: "#fff6ea", hemiGround: "#9aa4b0", sunElevation: 38 },
+    night: { horizon: "#2a3250" },
+    kinds: { pine: 10, rock: 8, scrub: 6 },
+    colors: { pine: ["#2b4e45", "#37604f", "#d8e4e6"], rock: ["#7a7e86", "#9aa0a8", "#eaf0f4"], scrub: ["#8a9a9a", "#b9c6c8", "#d6e0e2"] },
+    ring: { count: 18, radius: 820, height: [130, 280], width: [260, 520], color: "#aebdca", tint: "#e8eef4", nightTint: "#141a2a" },
+    tunnels: [{ at: 900, len: 200 }, { at: 3400, len: 320 }, { at: 6200, len: 240 }, { at: 8400, len: 180 }]
+  },
+  coast: {
+    // Gold Coast Express: orchards and palms, then the sea on the right-hand side.
+    relief: { amp: 8, scale: 150, clear: 30, rise: 80 },
+    ground: { low: "#8a9a52", high: "#c0b078", rock: "#9a9078", bed: "#8a7a60" },
+    sky: { zenith: "#2f86d0", horizon: "#f2d8a8", sunColor: "#fff0cc", hemiGround: "#a89868", sunElevation: 54 },
+    night: { horizon: "#3a2c4e" },
+    kinds: { palm: 8, rock: 4, scrub: 16, orchard: 5 },
+    colors: { palm: ["#3f7f3a", "#4f9444", "#357034"], rock: ["#b0a48c", "#c8bc9c", "#968a74"], scrub: ["#7a9448", "#8fa856", "#6c8440"], orchard: ["#4a7f3a", "#5f9444", "#3d6c30"] },
+    ring: { count: 14, radius: 840, height: [50, 120], width: [260, 520], color: "#7da0a0", tint: "#d4e2e4", nightTint: "#141828" },
+    tunnels: [{ at: 4600, len: 180 }, { at: 9800, len: 220 }],
+    limit: { at: 7400, half: 60, speed: 11 },
+    // the harbour causeway
+    sea: { edge: 46, shelf: 34, drop: 7, level: 5, color: "#2b86b8", colorNight: "#101c34" }
+    // m: lat the shore starts, its slope, depth below the bed, water below the bed, colours
+  }
+};
 var TRAIN = {
   maxSpeed: 26,
   // m/s hard cap (sound and music scale to it)
@@ -388,11 +462,11 @@ var HAZARDS = {
   // m either side of the canyon bridge where none starts
   speedMin: 4,
   // m/s: the train must be rolling
-  caps: { 1: 1, 2: 3 },
+  caps: { 1: 1, 2: 3, 3: 3, 4: 3, 5: 4, 6: 4 },
   // hazards per run by route (each kind at most once)
-  chance: { 1: { herd: 0.5 }, 2: { uncoupler: 0.6, dynamite: 0.6, herd: 0.35, sand: 0.3 } },
+  chance: { 1: { herd: 0.5 }, 2: { uncoupler: 0.6, dynamite: 0.6, herd: 0.35, sand: 0.3 }, 3: { uncoupler: 0.6, dynamite: 0.6, herd: 0.3 }, 4: { uncoupler: 0.6, dynamite: 0.6, herd: 0.25 }, 5: { uncoupler: 0.6, dynamite: 0.6, herd: 0.2 }, 6: { uncoupler: 0.7, dynamite: 0.6, herd: 0.2, sand: 0.2 } },
   // per run
-  weather: { 1: { night: 0.25 }, 2: { night: 0.2, rain: 0.25 } },
+  weather: { 1: { night: 0.25 }, 2: { night: 0.2, rain: 0.25 }, 3: { night: 0.2, rain: 0.2 }, 4: { night: 0.2, rain: 0.25 }, 5: { night: 0.2, rain: 0.15 }, 6: { night: 0.2, rain: 0.25 } },
   // exclusive, rolled once per run (0 none, 1 night, 2 rain)
   need: { uncoupler: 360, dynamite: 420, herd: 330, sand: 800 },
   // m of line to the next stop a hazard needs to start
@@ -461,10 +535,87 @@ var ECONOMY = {
       unlock: { after: 1, aboard: 6, rep: 5 },
       // finish Route 1 with >= 6 aboard and reputation >= 5
       minutes: 8
+    },
+    {
+      id: 3,
+      name: "Silver Hills",
+      theme: "hills",
+      fare: 25,
+      float: 40,
+      legs: 4,
+      // depot -> 3 boarding stops -> end of the line
+      spacing: 1600,
+      coalPerLeg: 60,
+      shovelsPerLeg: 16,
+      bonus: 160,
+      banditDrop: 20,
+      fullAt: 22,
+      repAboard: 11,
+      bountyTiers: [200, 275],
+      stations: ["Lode Creek", "Tin Cup", "Cliffside", "Silver Gap"],
+      unlock: { after: 2, aboard: 8, rep: 10 },
+      // finish Route 2 with >= 8 aboard; reputation 10 = two good runs
+      minutes: 10
+    },
+    {
+      id: 4,
+      name: "High Trestle Line",
+      theme: "trestle",
+      fare: 30,
+      float: 50,
+      legs: 4,
+      spacing: 2e3,
+      coalPerLeg: 85,
+      shovelsPerLeg: 20,
+      bonus: 230,
+      banditDrop: 25,
+      fullAt: 22,
+      repAboard: 12,
+      bountyTiers: [275, 375],
+      stations: ["Pine Landing", "Windy Fork", "Gorge Head", "Trestle End"],
+      unlock: { after: 3, aboard: 11, rep: 15 },
+      minutes: 14
+    },
+    {
+      id: 5,
+      name: "Thunder Pass",
+      theme: "pass",
+      fare: 35,
+      float: 60,
+      legs: 5,
+      spacing: 2200,
+      coalPerLeg: 125,
+      shovelsPerLeg: 22,
+      bonus: 450,
+      banditDrop: 30,
+      fullAt: 30,
+      repAboard: 14,
+      bountyTiers: [375, 500],
+      stations: ["Frost Hollow", "Sleet Camp", "Eagle Rest", "Cold Spring", "Summit"],
+      unlock: { after: 4, aboard: 12, rep: 20 },
+      minutes: 20
+    },
+    {
+      id: 6,
+      name: "Gold Coast Express",
+      theme: "coast",
+      fare: 40,
+      float: 80,
+      legs: 6,
+      spacing: 2600,
+      coalPerLeg: 175,
+      shovelsPerLeg: 26,
+      bonus: 800,
+      banditDrop: 40,
+      fullAt: 36,
+      repAboard: 17,
+      bountyTiers: [600, 800],
+      stations: ["Orchard Junction", "Sunstone", "Lantern Bay", "Palm Cross", "Harbour Gate", "Gold Coast"],
+      unlock: { after: 5, aboard: 14, rep: 25 },
+      minutes: 30
     }
   ],
-  // The route map also lists the routes still to come (Phase 16): shown locked, never playable.
-  // (See ROUTE_MAP below.)
+  // The route map lists every route (ROUTE_MAP below).
   repGain: 5,
   // reputation for a finished run with repAboard or more aboard and no tow
   banditDrop: 15,
@@ -712,9 +863,9 @@ var AI = {
   level: "steady",
   // 'rookie' | 'steady' | 'veteran' (dev override: ?aiLevel=)
   levels: {
-    rookie: { cruise: 11, stopErr: 5.5, shovelEvery: 3.2, clean: 0.35, doorMiss: 0.14, react: [1.6, 3], detect: 0.5, wrong: 0.4, inspect: [6, 10], aim: 0.16, shotGap: [0.8, 1.4], hammerMiss: 0.3, rescue: [2.6, 4.2], buyAt: 0.55, hzMiss: 0.3, hzWalk: [7, 11], brakeAt: 0.5 },
-    steady: { cruise: 13.5, stopErr: 3.6, shovelEvery: 2.5, clean: 0.55, doorMiss: 0.07, react: [1, 2.2], detect: 0.72, wrong: 0.2, inspect: [4.5, 8], aim: 0.28, shotGap: [0.6, 1.1], hammerMiss: 0.18, rescue: [2.2, 3.6], buyAt: 0.8, hzMiss: 0.15, hzWalk: [5, 9], brakeAt: 0.7 },
-    veteran: { cruise: 15, stopErr: 2.2, shovelEvery: 2.2, clean: 0.75, doorMiss: 0.03, react: [0.6, 1.4], detect: 0.88, wrong: 0.08, inspect: [3.5, 6], aim: 0.42, shotGap: [0.45, 0.85], hammerMiss: 0.08, rescue: [2, 3], buyAt: 0.9, hzMiss: 0.05, hzWalk: [4, 7], brakeAt: 0.9 }
+    rookie: { cruise: 11, stopErr: 5.5, shovelEvery: 3.2, clean: 0.35, doorMiss: 0.14, react: [1.6, 3], detect: 0.5, wrong: 0.4, inspect: [6, 10], aim: 0.16, shotGap: [0.8, 1.4], hammerMiss: 0.3, rescue: [2.6, 4.2], buyAt: 0.55, hzMiss: 0.3, hzWalk: [7, 11], brakeAt: 0.5, limOff: 1.1 },
+    steady: { cruise: 13.5, stopErr: 3.6, shovelEvery: 2.5, clean: 0.55, doorMiss: 0.07, react: [1, 2.2], detect: 0.72, wrong: 0.2, inspect: [4.5, 8], aim: 0.28, shotGap: [0.6, 1.1], hammerMiss: 0.18, rescue: [2.2, 3.6], buyAt: 0.8, hzMiss: 0.15, hzWalk: [5, 9], brakeAt: 0.7, limOff: 0.1 },
+    veteran: { cruise: 15, stopErr: 2.2, shovelEvery: 2.2, clean: 0.75, doorMiss: 0.03, react: [0.6, 1.4], detect: 0.88, wrong: 0.08, inspect: [3.5, 6], aim: 0.42, shotGap: [0.45, 0.85], hammerMiss: 0.08, rescue: [2, 3], buyAt: 0.9, hzMiss: 0.05, hzWalk: [4, 7], brakeAt: 0.9, limOff: -0.5 }
   },
   hitsPerDown: 2,
   // hits that drop one rider
@@ -981,11 +1132,11 @@ function tenderShovels(route, upgraded) {
 
 // src/run/economy.js
 var clamp2 = (v, a, b) => Math.max(a, Math.min(b, v));
-var KINDS = ["fares", "bounties", "bandits", "wrongArrest", "robbed", "leftBehind", "tow", "coal", "water", "shed", "blast", "herd"];
+var KINDS = ["fares", "bounties", "bandits", "wrongArrest", "robbed", "leftBehind", "tow", "coal", "water", "shed", "blast", "herd", "limit"];
 function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.random, players = 1 } = {}) {
   const ledger = {};
   const tally = new Float64Array(Math.max(1, players));
-  const counts = { fares: 0, bounties: 0, bandits: 0, wrongArrest: 0, robbed: 0, leftBehind: 0, loans: 0, tows: 0, shed: 0, blast: 0, herd: 0 };
+  const counts = { fares: 0, bounties: 0, bandits: 0, wrongArrest: 0, robbed: 0, leftBehind: 0, loans: 0, tows: 0, shed: 0, blast: 0, herd: 0, limit: 0 };
   const s = { cash: 0, loan: 0, rep: 0, time: 0 };
   const listeners = [];
   let perShovel = route.coalPerLeg / route.shovelsPerLeg;
@@ -1234,6 +1385,10 @@ function newView() {
     hzPlanted: false,
     hzDist: -1,
     wx: 0,
+    // Phase 16b: the bridge speed limit as a human reads it off the sign: metres to its start (1e9 = no sign in view), to its end, the limit (m/s)
+    limDist: 1e9,
+    limEnd: -1,
+    limSpeed: 0,
     fallen: 0,
     // bit per seat lying off the train
     held: [false, false, false, false],
@@ -1418,6 +1573,8 @@ function createCrewAi({ gate, rand = Math.random, level = AI.level, seats = 3 } 
     else target = 0;
     const hzCap = hazardBrake(b);
     if (hzCap < target) target = hzCap;
+    const limCap = limitCap(b);
+    if (limCap < target) target = limCap;
     let thr;
     let brk;
     if (!b.leaving && v.speed < 0.6 && !v.stopped && Math.abs(v.offset) < 40 && Math.abs(v.offset) > STATION.boardWindow - 2) b.fix = v.offset > 0 ? -1 : 1;
@@ -1458,6 +1615,17 @@ function createCrewAi({ gate, rand = Math.random, level = AI.level, seats = 3 } 
     }
     const d = v.hzDist - (v.hzKind === 2 ? 60 : 30) + b.hzErr;
     return d > 0 ? Math.max(0, Math.sqrt(2 * AI.brakePlan * L.brakeAt * d)) : 0;
+  }
+  function limitCap(b) {
+    if (v.limSpeed <= 0) return 99;
+    if (b.limFor !== v.limSpeed) {
+      b.limFor = v.limSpeed;
+      b.limErr = L.limOff + gauss() * 0.25;
+    }
+    const lim = v.limSpeed + b.limErr;
+    if (v.limDist <= 0) return v.limEnd > 0 ? lim : 99;
+    if (v.limDist >= 1e8) return 99;
+    return Math.sqrt(lim * lim + 2 * AI.brakePlan * L.brakeAt * Math.max(0, v.limDist - 8));
   }
   function lever(b, thr, brk) {
     if (Math.abs(thr - b.lastThr) > 0.04) {
@@ -1759,7 +1927,7 @@ function createHazards({ route, rand = Math.random, host, enabled = true }) {
     next = rr(...HAZARDS.gap);
   }
   function canStart(kind, c) {
-    if (c.speed < HAZARDS.speedMin || c.rolled < HAZARDS.minRolled || c.toStation < HAZARDS.need[kind] || c.toBridge < HAZARDS.need[kind] + HAZARDS.bridgeClear) return false;
+    if (c.speed < HAZARDS.speedMin || c.rolled < HAZARDS.minRolled || c.toStation < HAZARDS.need[kind] || c.toBridge < HAZARDS.need[kind] + HAZARDS.bridgeClear || (c.toFeature ?? 1e9) < FEATURES.avoid) return false;
     if (kind === "uncoupler" && (shedDone || c.aboard < 1)) return false;
     return true;
   }
@@ -1963,6 +2131,75 @@ function createHazards({ route, rand = Math.random, host, enabled = true }) {
   };
 }
 
+// src/shared/features.js
+var THEME_OF = { 3: "hills", 4: "trestle", 5: "pass", 6: "coast" };
+function featuresFor(route, s0) {
+  const T2 = THEMES[THEME_OF[route.id]];
+  const out = { tunnels: [], limit: null, spans: [], s0 };
+  if (!T2) return out;
+  for (const t of T2.tunnels ?? []) out.tunnels.push({ a: s0 + t.at, b: s0 + t.at + t.len });
+  if (T2.limit) out.limit = { a: s0 + T2.limit.at - T2.limit.half, b: s0 + T2.limit.at + T2.limit.half, speed: T2.limit.speed };
+  for (const t of out.tunnels) out.spans.push(t);
+  if (out.limit) out.spans.push(out.limit);
+  return out;
+}
+function clearOf(f, s, margin = FEATURES.avoid) {
+  for (let i = 0; i < f.spans.length; i++) {
+    const sp = f.spans[i];
+    if (s > sp.a - margin && s < sp.b + margin) return false;
+  }
+  return true;
+}
+function nextSpan(f, s) {
+  let best = 1e9;
+  for (let i = 0; i < f.spans.length; i++) {
+    const sp = f.spans[i];
+    if (s >= sp.a && s <= sp.b) return 0;
+    if (sp.a > s && sp.a - s < best) best = sp.a - s;
+  }
+  return best;
+}
+function createLimits({ features, host }) {
+  const lim = features.limit;
+  const st = { id: 0, inside: false, done: false, t: 0, over: 0 };
+  return {
+    get active() {
+      return !!lim;
+    },
+    get state() {
+      return st;
+    },
+    reset() {
+      st.inside = st.done = false;
+      st.t = st.over = 0;
+    },
+    // ctx: { trainS (the front), speed (m/s), running }
+    update(dt, ctx) {
+      if (!lim || !ctx.running) return;
+      const on = ctx.trainS >= lim.a && ctx.trainS <= lim.b;
+      if (on && !st.inside && !st.done) {
+        st.inside = true;
+        st.t = 0;
+        st.over = 0;
+        st.id++;
+        host.emit("limitEnter", { id: st.id, speed: lim.speed });
+      }
+      if (st.inside) {
+        if (on) {
+          st.t += dt;
+          if (st.t > FEATURES.limit.grace && Math.abs(ctx.speed) > lim.speed + FEATURES.limit.over) st.over += dt;
+        }
+        if (!on || ctx.trainS > lim.b) {
+          st.inside = false;
+          st.done = true;
+          const amount = st.over > 0.05 ? host.economy.fine("limit", Math.min(FEATURES.limit.cap, Math.round(st.over * FEATURES.limit.perSec))) : 0;
+          host.emit("limit", { id: st.id, over: Math.round(st.over * 10) / 10, amount, speed: lim.speed });
+        }
+      }
+    }
+  };
+}
+
 // src/shared/crewSim.js
 var clamp3 = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
 var PG = PASSENGERS;
@@ -2011,10 +2248,12 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
   let movedSince = false;
   let stillFor = 0;
   let nameIndex = 0;
-  const man = { index: -1, tiers: null, arrested: 0, wrong: 0, robbed: 0 };
+  const man = { index: -1, tiers: null, regular: null, helpers: 0, helperArrested: 0, arrested: 0, wrong: 0, robbed: 0 };
   const names = route.stations;
+  const feat = featuresFor(route, routeStartS + THEMES.start);
   function levelSpot(from) {
     for (let s = from; s < from + STATION.flatSearch; s += 6) {
+      if (!clearOf(feat, s, FEATURES.avoid + 40)) continue;
       const pole = (s % TRACK.pole.spacing + TRACK.pole.spacing) % TRACK.pole.spacing;
       if (pole < 6 || pole > TRACK.pole.spacing - 6) continue;
       let ok = true;
@@ -2031,7 +2270,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
       nameIndex++;
     }
     st.stopped = st.arrived = false;
-    if (!keep) Object.assign(man, { index: st.index, tiers: null, arrested: 0, wrong: 0, robbed: 0 });
+    if (!keep) Object.assign(man, { index: st.index, tiers: null, helpers: 0, helperArrested: 0, arrested: 0, wrong: 0, robbed: 0 });
   }
   place(startS === TRAIN.startS ? startS + STATION.first : startS - TRAIN.cab.z + STATION.first);
   const run = { state: "running", serial, legsDone: 0, time: 0, departed: false, stall: 0, aboard: PG.startSeated, arriveT: 0, result: null };
@@ -2128,11 +2367,12 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     if (atk.rolled < ATTACKS.stationClear) return;
     if (Math.abs(st.s0 - cabS) < ATTACKS.stationClear) return;
     if (bridgeS !== null && Math.abs(train.s - bridgeS) < CANYON.bridge.half + CREW.attackExclude) return;
+    if (nextSpan(feat, train.s) < FEATURES.avoid * 3) return;
     atk.left -= dt;
     if (atk.left <= 0) startAttack();
   }
   const shock = { left: 0 };
-  const hzc = { running: false, tow: false, stopped: false, speed: 0, rolled: 0, toStation: 1e9, toBridge: 1e9, atkBusy: false, atkQuiet: 1e9, trainS: 0, aboard: 0 };
+  const hzc = { toFeature: 1e9, running: false, tow: false, stopped: false, speed: 0, rolled: 0, toStation: 1e9, toBridge: 1e9, atkBusy: false, atkQuiet: 1e9, trainS: 0, aboard: 0 };
   const hz = createHazards({
     route,
     rand,
@@ -2154,6 +2394,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     }
   });
   sim.brakeScale = hz.rainBrake;
+  const limits = createLimits({ features: feat, host: { emit, economy } });
   function hazardTick(dt, cabS) {
     hzc.running = run.state === "running";
     hzc.tow = tow.on;
@@ -2164,6 +2405,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     const tb = bridgeS === null ? 1e9 : bridgeS - train.s;
     hzc.toBridge = tb < -(CANYON.bridge.half + HAZARDS.bridgeClear) ? 1e9 : tb;
     hzc.atkBusy = !!atk.active || atk.done < atk.planned && atk.left < 8;
+    hzc.toFeature = nextSpan(feat, train.s);
     hzc.atkQuiet = atk.sinceEnd;
     hzc.trainS = train.s;
     hzc.aboard = run.aboard;
@@ -2242,6 +2484,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     economy.state.time = run.time;
     attackTick(dt, cabS);
     hazardTick(dt, cabS);
+    limits.update(dt, { trainS: train.s, speed: train.speed, running: true });
     const speed = Math.abs(train.speed);
     if (!run.departed && speed > RUN.departMin) run.departed = true;
     if (tow.on || shock.left > 0) return;
@@ -2361,8 +2604,21 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
       case "manifest": {
         if (man.tiers || !Array.isArray(m.tiers) || m.tiers.length > CREW.outlawsMax) return false;
         const top = route.bountyTiers.length - 1;
-        const tiers = m.tiers.map((x) => Math.floor(clamp3(typeof x === "number" && Number.isFinite(x) ? x : 0, 0, top)));
+        let helpers = 0;
+        const regular = [];
+        const tiers = m.tiers.map((x) => {
+          const v = typeof x === "number" && Number.isFinite(x) ? Math.floor(x) : 0;
+          if (v >= 10 && helpers < 1 && route.id >= 3) {
+            helpers++;
+            return 0;
+          }
+          const tier = Math.floor(clamp3(v % 10, 0, top));
+          regular.push(tier);
+          return tier;
+        });
         man.tiers = tiers;
+        man.helpers = helpers;
+        man.regular = regular;
         return true;
       }
       case "arrest": {
@@ -2370,7 +2626,18 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
         if (!st.stopped || !man.tiers || run.state !== "running") return false;
         if (m.ok === true) {
           if (man.arrested >= man.tiers.length) return false;
-          const amount = economy.bounty(man.tiers[man.arrested++], payee(seat));
+          let tier;
+          if (m.helper === true) {
+            if (man.helperArrested >= man.helpers) return false;
+            man.helperArrested++;
+            man.arrested++;
+            tier = 0;
+          } else {
+            if (man.arrested - man.helperArrested >= man.regular.length) return false;
+            tier = man.regular[man.arrested - man.helperArrested];
+            man.arrested++;
+          }
+          const amount = economy.bounty(tier, payee(seat));
           emit("bounty", { seat, amount });
           return true;
         }
@@ -2474,6 +2741,12 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     v.hzId = hz.id;
     v.hzT = hk ? hz.inc.t : 0;
     v.hzPlanted = hk === "dynamite" && hz.inc.phase === 1;
+    if (feat.limit) {
+      const d = feat.limit.a - train.s;
+      v.limSpeed = feat.limit.speed;
+      v.limEnd = feat.limit.b - train.s;
+      v.limDist = d < FEATURES.limit.sign ? d : 1e9;
+    }
     v.hzDist = hk === "dynamite" ? hz.bundle - train.s : hk === "herd" ? hz.herdAt - train.s : -1;
     v.wx = hk === "sand" ? 3 : hz.weather;
     let mask = 0;
@@ -2563,6 +2836,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     // Dev/test only: an attack now.
     devAttack: (riders = 3) => startAttack(riders),
     devHazard: (kind) => hz.devStart(kind, hzc),
+    features: feat,
     // The train's last car index (the engine is car 0): poses are bounded to it.
     maxCar: 3,
     // engine, tender, two coaches
@@ -2969,6 +3243,7 @@ export {
   AI_NODES,
   CREW,
   ECONOMY,
+  FEATURES,
   HAZARDS,
   KINDS2 as HAZARD_KINDS,
   JOB,

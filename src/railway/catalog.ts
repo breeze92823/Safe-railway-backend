@@ -53,6 +53,11 @@ export interface RouteRule {
 export const ROUTES: Record<number, RouteRule> = {
   1: { maxPayout: 800, minSeconds: 100, shovelsPerLeg: 12, repAboard: 6 },
   2: { maxPayout: 2400, minSeconds: 210, shovelsPerLeg: 20, repAboard: 8, unlock: { after: 1, aboard: 6, rep: 5 } },
+  // Phase 16a: Routes 3-6 (client ECONOMY.routes). maxPayout ~3.3x the autopilot net, minSeconds ~40% of it.
+  3: { maxPayout: 5000, minSeconds: 240, shovelsPerLeg: 16, repAboard: 11, unlock: { after: 2, aboard: 8, rep: 10 } },
+  4: { maxPayout: 7000, minSeconds: 330, shovelsPerLeg: 20, repAboard: 12, unlock: { after: 3, aboard: 11, rep: 15 } },
+  5: { maxPayout: 11000, minSeconds: 480, shovelsPerLeg: 22, repAboard: 14, unlock: { after: 4, aboard: 12, rep: 20 } },
+  6: { maxPayout: 17000, minSeconds: 700, shovelsPerLeg: 26, repAboard: 17, unlock: { after: 5, aboard: 14, rep: 25 } },
 };
 export const REP_GAIN = 5;
 // Payouts accrue like tokens: one per PAYOUT_EVERY_MS of real time, banked up to PAYOUT_BANK
