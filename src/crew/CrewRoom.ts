@@ -104,6 +104,11 @@ export class CrewRoom extends Room {
       if (!devAuthAllowed() || this.seats.seatOf(client.sessionId) < 0) return;
       this.sim?.devAttack(Math.max(1, Math.min(6, Number(msg?.riders) || 3)));
     },
+    // Local development / tests only: a special bandit or event now (uncoupler | dynamite | herd | sand).
+    devHazard: (client: Client, msg: { kind?: string }) => {
+      if (!devAuthAllowed() || this.seats.seatOf(client.sessionId) < 0) return;
+      this.sim?.devHazard(String(msg?.kind ?? ""));
+    },
     // Local development / tests only: end the run now (the books as they stand).
     devFinish: (client: Client, msg: { aboard?: number; seconds?: number }) => {
       if (!devAuthAllowed() || this.seats.seatOf(client.sessionId) < 0) return;

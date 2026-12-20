@@ -1,4 +1,4 @@
-export function createCrewSim(opts?: { routeId?: number; upgrades?: Record<string, boolean>; rand?: () => number; seatsMax?: number; startS?: number; serial?: number; routeStartS?: number }): any;
+export function createCrewSim(opts?: { routeId?: number; upgrades?: Record<string, boolean>; rand?: () => number; seatsMax?: number; startS?: number; serial?: number; routeStartS?: number; noHazards?: boolean }): any;
 export function routeById(id: number): any;
 export function tenderShovels(route: any, upgraded: boolean): number;
 export function encodeSnap(buf: Uint8Array, snap: any, poses: (Uint8Array | null)[]): number;
@@ -22,3 +22,6 @@ export const AI_NODES: number[][];
 export const AI: any;
 export const CREW: any;
 export const WEAPONS: any;
+export const HAZARDS: any;
+export function createHazards(opts: any): any;
+export const HAZARD_KINDS: string[];

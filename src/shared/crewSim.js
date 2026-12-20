@@ -374,6 +374,36 @@ var ATTACKS = {
   banner: 2.6
   // s of "Bandits beaten!"
 };
+var HAZARDS = {
+  on: true,
+  quiet: 25,
+  // s clear before and after any hazard or attack
+  firstAfter: [50, 100],
+  // s of running before the first hazard of a run
+  gap: [35, 80],
+  // s between two hazards
+  minRolled: 250,
+  // m rolled since the last departure
+  bridgeClear: 140,
+  // m either side of the canyon bridge where none starts
+  speedMin: 4,
+  // m/s: the train must be rolling
+  caps: { 1: 1, 2: 3 },
+  // hazards per run by route (each kind at most once)
+  chance: { 1: { herd: 0.5 }, 2: { uncoupler: 0.6, dynamite: 0.6, herd: 0.35, sand: 0.3 } },
+  // per run
+  weather: { 1: { night: 0.25 }, 2: { night: 0.2, rain: 0.25 } },
+  // exclusive, rolled once per run (0 none, 1 night, 2 rain)
+  need: { uncoupler: 360, dynamite: 420, herd: 330, sand: 800 },
+  // m of line to the next stop a hazard needs to start
+  rain: { brake: 0.85 },
+  // the brake bites 15% less (the warning distances allow for it)
+  uncoupler: { ride: 7, pull: 10, grace: 0.6, share: 0.5, refundCap: 60, fine: 30, total: 90, reward: 5, hows: ["shot", "roped", "shoved"] },
+  dynamite: { ride: 6, radius: 35, trigger: 12, brakeDecel: 1, margin: 1.4, near: 60, min: 220, max: 480, fuseMin: 9, fuseMax: 30, finePct: 0.08, fineCap: 45, stop: 3, pressure: 0.12, reward: 5, shootRange: 230, spook: 0.5, hows: ["bundle", "down"] },
+  herd: { cows: [4, 8], min: 180, max: 420, whistle: [100, 320], scatter: 3, wait: 4, finePct: 0.05, fineCap: 20, stop: 2.5, pressure: 0.04, hitSpeed: 2, timeout: 60 },
+  sand: { len: [30, 45], endBefore: 300 }
+  // s; m before a stop it must be over
+};
 var ECONOMY = {
   // Phase 11: routes are data. Nothing in src/ reads routes[0]: ask routes.js (routeById / current).
   // legs: stops to reach (depot -> ... , the last is the end of the line, so legs - 1 boarding stops).
@@ -682,9 +712,9 @@ var AI = {
   level: "steady",
   // 'rookie' | 'steady' | 'veteran' (dev override: ?aiLevel=)
   levels: {
-    rookie: { cruise: 11, stopErr: 5.5, shovelEvery: 3.2, clean: 0.35, doorMiss: 0.14, react: [1.6, 3], detect: 0.5, wrong: 0.4, inspect: [6, 10], aim: 0.16, shotGap: [0.8, 1.4], hammerMiss: 0.3, rescue: [2.6, 4.2], buyAt: 0.55 },
-    steady: { cruise: 13.5, stopErr: 3.6, shovelEvery: 2.5, clean: 0.55, doorMiss: 0.07, react: [1, 2.2], detect: 0.72, wrong: 0.2, inspect: [4.5, 8], aim: 0.28, shotGap: [0.6, 1.1], hammerMiss: 0.18, rescue: [2.2, 3.6], buyAt: 0.8 },
-    veteran: { cruise: 15, stopErr: 2.2, shovelEvery: 2.2, clean: 0.75, doorMiss: 0.03, react: [0.6, 1.4], detect: 0.88, wrong: 0.08, inspect: [3.5, 6], aim: 0.42, shotGap: [0.45, 0.85], hammerMiss: 0.08, rescue: [2, 3], buyAt: 0.9 }
+    rookie: { cruise: 11, stopErr: 5.5, shovelEvery: 3.2, clean: 0.35, doorMiss: 0.14, react: [1.6, 3], detect: 0.5, wrong: 0.4, inspect: [6, 10], aim: 0.16, shotGap: [0.8, 1.4], hammerMiss: 0.3, rescue: [2.6, 4.2], buyAt: 0.55, hzMiss: 0.3, hzWalk: [7, 11], brakeAt: 0.5 },
+    steady: { cruise: 13.5, stopErr: 3.6, shovelEvery: 2.5, clean: 0.55, doorMiss: 0.07, react: [1, 2.2], detect: 0.72, wrong: 0.2, inspect: [4.5, 8], aim: 0.28, shotGap: [0.6, 1.1], hammerMiss: 0.18, rescue: [2.2, 3.6], buyAt: 0.8, hzMiss: 0.15, hzWalk: [5, 9], brakeAt: 0.7 },
+    veteran: { cruise: 15, stopErr: 2.2, shovelEvery: 2.2, clean: 0.75, doorMiss: 0.03, react: [0.6, 1.4], detect: 0.88, wrong: 0.08, inspect: [3.5, 6], aim: 0.42, shotGap: [0.45, 0.85], hammerMiss: 0.08, rescue: [2, 3], buyAt: 0.9, hzMiss: 0.05, hzWalk: [4, 7], brakeAt: 0.9 }
   },
   hitsPerDown: 2,
   // hits that drop one rider
@@ -755,6 +785,8 @@ function createEngineSim(opts = {}) {
     brakeTarget: 1,
     // 0..1: starts with the brake on
     brake: 1,
+    brakeScale: 1,
+    // Phase 15: rain makes the brake bite less (HAZARDS.rain.brake)
     brakeForce: 1,
     // lags behind the lever
     doorOpen: false,
@@ -907,7 +939,7 @@ function createEngineSim(opts = {}) {
       else if (sim.throttle < -0.02 && v > -E.reverseSpeed) a -= Math.min(1, -sim.throttle / 0.35) * k * E.reversePull * Math.min(1, E.reverseSpeed + v);
     }
     a -= E.gravity * grade;
-    const resist = E.rolling + E.drag * v * v + E.brake * sim.brakeForce;
+    const resist = E.rolling + E.drag * v * v + E.brake * sim.brakeForce * sim.brakeScale;
     if (av > E.stopSpeed) a -= Math.sign(v) * resist;
     else if (Math.abs(a) <= resist) a = -v / dt;
     else a -= Math.sign(a) * resist;
@@ -949,11 +981,11 @@ function tenderShovels(route, upgraded) {
 
 // src/run/economy.js
 var clamp2 = (v, a, b) => Math.max(a, Math.min(b, v));
-var KINDS = ["fares", "bounties", "bandits", "wrongArrest", "robbed", "leftBehind", "tow", "coal", "water"];
+var KINDS = ["fares", "bounties", "bandits", "wrongArrest", "robbed", "leftBehind", "tow", "coal", "water", "shed", "blast", "herd"];
 function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.random, players = 1 } = {}) {
   const ledger = {};
   const tally = new Float64Array(Math.max(1, players));
-  const counts = { fares: 0, bounties: 0, bandits: 0, wrongArrest: 0, robbed: 0, leftBehind: 0, loans: 0, tows: 0 };
+  const counts = { fares: 0, bounties: 0, bandits: 0, wrongArrest: 0, robbed: 0, leftBehind: 0, loans: 0, tows: 0, shed: 0, blast: 0, herd: 0 };
   const s = { cash: 0, loan: 0, rep: 0, time: 0 };
   const listeners = [];
   let perShovel = route.coalPerLeg / route.shovelsPerLeg;
@@ -1039,6 +1071,15 @@ function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.ra
       counts.robbed++;
       const [lo, hi] = cfg.penalty.robbery;
       return take("robbed", s.cash * (lo + random() * (hi - lo)));
+    },
+    // Phase 15: a bounded loss from a special bandit or an event ('shed' | 'blast' | 'herd'): what the box can cover, never below $0.
+    fine(kind, amount) {
+      counts[kind] = (counts[kind] ?? 0) + 1;
+      return take(kind, amount);
+    },
+    // Phase 15: a reward for foiling one (money only); it counts toward the player's personal share like a bounty.
+    saved(amount, player = 0) {
+      return gain("bandits", amount, player);
     },
     leftBehind() {
       counts.leftBehind++;
@@ -1186,6 +1227,13 @@ function newView() {
     attackId: 0,
     attackRiders: 0,
     attackDowns: 0,
+    // Phase 15: what a human sees of a special bandit or event (the HUD cue, the chip's metres, the sky): kind 0 none 1 uncoupler 2 dynamite 3 herd 4 sand
+    hzKind: 0,
+    hzId: 0,
+    hzT: 0,
+    hzPlanted: false,
+    hzDist: -1,
+    wx: 0,
     fallen: 0,
     // bit per seat lying off the train
     held: [false, false, false, false],
@@ -1223,7 +1271,8 @@ function createCrewAi({ gate, rand = Math.random, level = AI.level, seats = 3 } 
     down: { c: "down" },
     arrestOk: { c: "arrest", ok: true },
     arrestBad: { c: "arrest", ok: false },
-    rescue: { c: "rescue", seat: 0 }
+    rescue: { c: "rescue", seat: 0 },
+    counter: { c: "counter", id: 0, how: "shot" }
   };
   function make(seat) {
     return {
@@ -1266,6 +1315,14 @@ function createCrewAi({ gate, rand = Math.random, level = AI.level, seats = 3 } 
       reloadUntil: 0,
       shots: 0,
       hits: 0,
+      // events (Phase 15)
+      hzSeen: -1,
+      hzBlind: false,
+      hzReactAt: 0,
+      hzWhistled: -1,
+      hzWalkAt: 0,
+      hzDone: -1,
+      hzErr: 0,
       // rescue
       rescueAt: -1,
       rescueSeat: -1,
@@ -1281,7 +1338,7 @@ function createCrewAi({ gate, rand = Math.random, level = AI.level, seats = 3 } 
   function assign() {
     urg[1] = v.running && !v.tow ? v.stopped ? 1 : 2 : 0;
     urg[2] = v.running && v.stopped && v.legsDone < v.legs && shared.stationDone !== v.legsDone ? 2.5 : 0;
-    urg[3] = v.attackOn && v.attackDowns < v.attackRiders ? 4 : 0;
+    urg[3] = v.attackOn && v.attackDowns < v.attackRiders ? 4 : v.hzKind === 1 ? 4.5 : v.hzKind === 2 && v.hzPlanted && v.hzDist > 0 && v.hzDist < 125 ? 3 : 0;
     for (const b of brains) {
       if (!b.on || !b.job) continue;
       if (v.held[b.job] || urg[b.job] <= 0 && now - b.since >= AI.hold) b.job = 0;
@@ -1359,6 +1416,8 @@ function createCrewAi({ gate, rand = Math.random, level = AI.level, seats = 3 } 
     if (b.leaving) target = cruise;
     else if (dist > 0) target = Math.min(cruise, Math.sqrt(2 * plan * Math.max(0, dist - 0.6)));
     else target = 0;
+    const hzCap = hazardBrake(b);
+    if (hzCap < target) target = hzCap;
     let thr;
     let brk;
     if (!b.leaving && v.speed < 0.6 && !v.stopped && Math.abs(v.offset) < 40 && Math.abs(v.offset) > STATION.boardWindow - 2) b.fix = v.offset > 0 ? -1 : 1;
@@ -1378,6 +1437,27 @@ function createCrewAi({ gate, rand = Math.random, level = AI.level, seats = 3 } 
     }
     lever(b, thr, brk);
     fireAndWater(b);
+  }
+  function hazardBrake(b) {
+    if (v.hzId === 0 || v.hzKind !== 2 && v.hzKind !== 3) {
+      if (b.hzSeen >= 0 && v.hzId === 0) b.hzSeen = -1;
+      return 99;
+    }
+    if (b.hzSeen !== v.hzId) {
+      b.hzSeen = v.hzId;
+      b.hzBlind = rand() < L.hzMiss;
+      b.hzReactAt = now + rr(L.react[0], L.react[1]);
+      b.hzErr = gauss() * L.stopErr * (v.wx === 3 ? 2 : 1);
+    }
+    if (b.hzBlind || now < b.hzReactAt || v.hzKind === 2 && !v.hzPlanted) return 99;
+    if (v.hzKind === 3 && v.hzDist > 100 && v.hzDist < 320 && b.hzWhistled !== v.hzId && rand() < L.detect) {
+      b.hzWhistled = v.hzId;
+      M.whistle.on = true;
+      send(b, M.whistle);
+      b.whistleOff = now + 0.9;
+    }
+    const d = v.hzDist - (v.hzKind === 2 ? 60 : 30) + b.hzErr;
+    return d > 0 ? Math.max(0, Math.sqrt(2 * AI.brakePlan * L.brakeAt * d)) : 0;
   }
   function lever(b, thr, brk) {
     if (Math.abs(thr - b.lastThr) > 0.04) {
@@ -1472,7 +1552,29 @@ function createCrewAi({ gate, rand = Math.random, level = AI.level, seats = 3 } 
     act(b, ACT.point);
     b.nextAt = now + rr(L.inspect[0], L.inspect[1]);
   }
+  function defenceHazard(b) {
+    if (b.hzDone === v.hzId) return;
+    if (b.hzSeen !== -2 - v.hzId) {
+      b.hzSeen = -2 - v.hzId;
+      b.hzWalkAt = now + rr(L.hzWalk[0], L.hzWalk[1]);
+      b.shots = 0;
+      b.hits = 0;
+      b.reloadUntil = 0;
+    }
+    if (now < b.hzWalkAt || now < b.shotAt || now < b.reloadUntil) return;
+    if (!send(b, M.fire)) return;
+    act(b, ACT.aim);
+    b.shotAt = now + rr(L.shotGap[0], L.shotGap[1]);
+    if (++b.shots % WEAPONS.revolver.rounds === 0) b.reloadUntil = now + WEAPONS.revolver.reloadTime + 0.4;
+    if (rand() < L.aim * (v.hzKind === 2 ? 0.5 : 1) && ++b.hits >= AI.hitsPerDown) {
+      b.hits = 0;
+      M.counter.id = v.hzId;
+      M.counter.how = v.hzKind === 2 ? "bundle" : "shot";
+      if (send(b, M.counter)) b.hzDone = v.hzId;
+    }
+  }
   function defence(b) {
+    if (!v.attackOn && (v.hzKind === 1 || v.hzKind === 2 && v.hzPlanted)) return defenceHazard(b);
     if (!v.attackOn) {
       b.attackId = -1;
       return;
@@ -1602,13 +1704,272 @@ function settleAi(result, aiIds, returnShare = AI.pay.returnShare) {
   return result;
 }
 
+// src/shared/hazards.js
+var KINDS2 = ["uncoupler", "dynamite", "herd", "sand"];
+function createHazards({ route, rand = Math.random, host, enabled = true }) {
+  const rr = (a, b) => a + rand() * (b - a);
+  const U = HAZARDS.uncoupler;
+  const D = HAZARDS.dynamite;
+  const Hd = HAZARDS.herd;
+  let on = enabled && HAZARDS.on;
+  let t = 0;
+  let quiet = 0;
+  let next = rr(...HAZARDS.firstAfter);
+  let serial = 0;
+  let shedDone = false;
+  const plan = [];
+  const rid = route.id;
+  let weather = 0;
+  function roll() {
+    plan.length = 0;
+    weather = 0;
+    shedDone = false;
+    const w = HAZARDS.weather[rid] || {};
+    const r = rand();
+    let acc = 0;
+    for (const k of ["night", "rain"]) {
+      acc += w[k] || 0;
+      if (r < acc) {
+        weather = k === "night" ? 1 : 2;
+        break;
+      }
+    }
+    const ch = HAZARDS.chance[rid] || {};
+    const cap = HAZARDS.caps[rid] ?? 0;
+    for (const k of KINDS2) if (rand() < (ch[k] || 0)) plan.push(k);
+    while (plan.length > cap) plan.splice(Math.floor(rand() * plan.length), 1);
+    for (let i = plan.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      const x = plan[i];
+      plan[i] = plan[j];
+      plan[j] = x;
+    }
+    next = rr(...HAZARDS.firstAfter);
+    quiet = 0;
+  }
+  roll();
+  const inc = { on: false, id: 0, kind: "", t: 0, seed: 0, at: 0, len: 0, phase: 0, fuse: 0, spooked: false, willSpook: false, spookAt: 0, cows: 0, waitT: 0, countered: false, how: "" };
+  const rainK = () => weather === 2 ? HAZARDS.rain.brake : 1;
+  function finish(how, extra) {
+    host.emit("hazEnd", extra ? { id: inc.id, kind: inc.kind, how, ...extra } : { id: inc.id, kind: inc.kind, how });
+    const i = plan.indexOf(inc.kind);
+    if (i >= 0) plan.splice(i, 1);
+    inc.on = false;
+    quiet = HAZARDS.quiet;
+    next = rr(...HAZARDS.gap);
+  }
+  function canStart(kind, c) {
+    if (c.speed < HAZARDS.speedMin || c.rolled < HAZARDS.minRolled || c.toStation < HAZARDS.need[kind] || c.toBridge < HAZARDS.need[kind] + HAZARDS.bridgeClear) return false;
+    if (kind === "uncoupler" && (shedDone || c.aboard < 1)) return false;
+    return true;
+  }
+  function start(kind, c) {
+    inc.on = true;
+    inc.id = ++serial;
+    inc.kind = kind;
+    inc.t = 0;
+    inc.seed = rand() * 2147483647 >>> 0;
+    inc.phase = 0;
+    inc.countered = false;
+    inc.spooked = false;
+    const d = { id: inc.id, kind, seed: inc.seed };
+    if (kind === "uncoupler") {
+      d.ride = U.ride;
+      d.pull = U.pull;
+    } else if (kind === "dynamite") {
+      const v = Math.max(c.speed, 11);
+      const dist = v * v / (2 * D.brakeDecel * rainK()) * D.margin + D.near + D.radius;
+      inc.at = c.trainS + Math.min(D.max, Math.max(D.min, dist));
+      inc.willSpook = rand() < D.spook;
+      d.ride = D.ride;
+      d.at = Math.round(inc.at * 10) / 10;
+    } else if (kind === "herd") {
+      const v = Math.max(c.speed, 9);
+      const dist = v * v / (2 * D.brakeDecel * rainK()) * D.margin + D.near;
+      inc.at = c.trainS + Math.min(Hd.max, Math.max(Hd.min, dist));
+      inc.cows = Math.round(rr(Hd.cows[0] - 0.49, Hd.cows[1] + 0.49));
+      inc.waitT = 0;
+      d.at = Math.round(inc.at * 10) / 10;
+      d.cows = inc.cows;
+    } else {
+      inc.len = rr(...HAZARDS.sand.len);
+      d.len = Math.round(inc.len);
+    }
+    host.emit("haz", d);
+  }
+  function blast(c) {
+    const dist = inc.at - c.trainS;
+    const hit = dist < D.radius;
+    let amount = 0;
+    if (hit) {
+      amount = host.economy.fine("blast", Math.min(D.fineCap, Math.round(host.economy.cash * D.finePct)));
+      host.hitEngine(D.pressure);
+      host.forceStop(D.stop);
+    }
+    host.emit("blast", { id: inc.id, hit, amount });
+    finish(hit ? "hit" : "braked", hit ? { amount } : void 0);
+  }
+  function shed(c) {
+    const n = Math.round(c.aboard * U.share);
+    const refund = Math.min(U.refundCap, n * route.fare);
+    const amount = host.economy.fine("shed", Math.min(U.total, refund + U.fine));
+    host.setAboard(Math.max(0, c.aboard - n));
+    shedDone = true;
+    host.emit("shed", { id: inc.id, lost: n, amount });
+    finish("lost", { amount });
+  }
+  function tickIncident(dt, c) {
+    inc.t += dt;
+    switch (inc.kind) {
+      case "uncoupler":
+        if (inc.t >= U.ride + U.pull + U.grace) shed(c);
+        break;
+      case "dynamite": {
+        if (inc.phase === 0 && inc.t >= D.ride) {
+          inc.phase = 1;
+          inc.fuse = Math.min(D.fuseMax, Math.max(D.fuseMin, (inc.at - c.trainS - D.radius + 9) / Math.max(c.speed, 5)));
+          inc.t = 0;
+          host.emit("hazAct", { id: inc.id, k: "plant", fuse: Math.round(inc.fuse * 10) / 10 });
+        } else if (inc.phase === 1 && (inc.t >= inc.fuse || inc.at - c.trainS < D.trigger)) blast(c);
+        break;
+      }
+      case "herd": {
+        const dist = inc.at - c.trainS;
+        if (inc.spooked && inc.t >= inc.spookAt) {
+          finish("scattered");
+          break;
+        }
+        if (dist < 6) {
+          if (c.speed > Hd.hitSpeed) {
+            const amount = host.economy.fine("herd", Math.min(Hd.fineCap, Math.round(host.economy.cash * Hd.finePct)));
+            host.hitEngine(Hd.pressure);
+            host.forceStop(Hd.stop);
+            host.emit("hazAct", { id: inc.id, k: "hit", amount });
+            finish("hit", { amount });
+          } else finish("nudged");
+          break;
+        }
+        if (c.speed < 0.5 && dist < 250) {
+          inc.waitT += dt;
+          if (inc.waitT >= Hd.wait) finish("waited");
+        } else inc.waitT = 0;
+        if (inc.t >= Hd.timeout) finish("over");
+        break;
+      }
+      default:
+        if (inc.t >= inc.len || c.toStation < HAZARDS.sand.endBefore) finish("over");
+    }
+  }
+  return {
+    get weather() {
+      return weather;
+    },
+    get rainBrake() {
+      return rainK();
+    },
+    get active() {
+      return inc.on;
+    },
+    get id() {
+      return inc.on ? inc.id : 0;
+    },
+    get kind() {
+      return inc.on ? inc.kind : "";
+    },
+    get bundle() {
+      return inc.on && inc.kind === "dynamite" ? inc.at : -1;
+    },
+    get herdAt() {
+      return inc.on && inc.kind === "herd" ? inc.at : -1;
+    },
+    get quiet() {
+      return inc.on ? 0 : quiet;
+    },
+    get planned() {
+      return plan.slice();
+    },
+    get inc() {
+      return inc;
+    },
+    setEnabled(v) {
+      on = v && HAZARDS.on;
+    },
+    reset: roll,
+    // Dev/test only: begin this hazard now, whatever the conditions.
+    devStart(kind, c) {
+      if (inc.on || !KINDS2.includes(kind)) return false;
+      if (!plan.includes(kind)) plan.push(kind);
+      start(kind, c);
+      return true;
+    },
+    // A new run on the same sim (solo): roll again.
+    update(dt, c) {
+      if (!on) return;
+      t += dt;
+      if (inc.on) return tickIncident(dt, c);
+      if (quiet > 0) quiet -= dt;
+      if (!c.running || c.tow || c.stopped || plan.length === 0) return;
+      if (next > 0) return void (next -= dt);
+      if (quiet > 0 || c.atkBusy || c.atkQuiet < HAZARDS.quiet) return;
+      for (let i = 0; i < plan.length; i++) {
+        if (canStart(plan[i], c)) return void start(plan[i], c);
+      }
+    },
+    // The engineer's whistle: scares a dynamiter still riding in, and a herd that is far enough ahead.
+    whistle(c, seat = 0) {
+      if (!inc.on) return false;
+      if (inc.kind === "dynamite" && inc.phase === 0 && inc.willSpook && !inc.countered) {
+        inc.countered = true;
+        host.emit("hazAct", { id: inc.id, k: "spooked" });
+        finish("spooked", { by: seat, amount: host.economy.saved(D.reward, host.payee(seat)) });
+        return true;
+      }
+      if (inc.kind === "herd" && !inc.spooked) {
+        const dist = inc.at - c.trainS;
+        if (dist >= Hd.whistle[0] && dist <= Hd.whistle[1]) {
+          inc.spooked = true;
+          inc.spookAt = inc.t + Hd.scatter;
+          host.emit("hazAct", { id: inc.id, k: "spook" });
+          return true;
+        }
+      }
+      return false;
+    },
+    // A seat says it foiled the incident (shot/roped/shoved the uncoupler, shot the bundle, dropped the dynamiter).
+    // Checked here: it is the live incident, the way is allowed for that kind, the seat is aboard, once per incident.
+    counter(seat, m, c) {
+      if (!inc.on || inc.countered || m.id !== inc.id || !host.seatOk(seat)) return false;
+      if (inc.kind === "uncoupler") {
+        if (!U.hows.includes(m.how)) return false;
+        inc.countered = true;
+        const bounty = host.economy.banditDown(host.payee(seat));
+        const bonus = host.economy.saved(U.reward, host.payee(seat));
+        finish("saved", { by: seat, amount: bounty + bonus });
+        return true;
+      }
+      if (inc.kind === "dynamite") {
+        if (!D.hows.includes(m.how)) return false;
+        if (m.how === "bundle" && !(inc.phase === 1 && inc.at - c.trainS <= D.shootRange && inc.at - c.trainS > 0)) return false;
+        if (m.how === "down" && inc.phase !== 0) return false;
+        inc.countered = true;
+        let amount = host.economy.saved(D.reward, host.payee(seat));
+        if (m.how === "down") amount += host.economy.banditDown(host.payee(seat));
+        host.emit("hazAct", { id: inc.id, k: m.how === "bundle" ? "defused" : "downed" });
+        finish("saved", { by: seat, amount });
+        return true;
+      }
+      return false;
+    }
+  };
+}
+
 // src/shared/crewSim.js
 var clamp3 = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
 var PG = PASSENGERS;
 var T = ECONOMY.tow;
 var SHOVEL_GAP = 0.3;
 var SEATS_MAX = 3;
-function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMax = SEATS_MAX, startS = TRAIN.startS, serial = 1, routeStartS = startS } = {}) {
+function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMax = SEATS_MAX, startS = TRAIN.startS, serial = 1, routeStartS = startS, noHazards = false } = {}) {
   const route = routeById(routeId);
   const engine = createEngineSim({
     coal: tenderShovels(route, !!upgrades.tender),
@@ -1742,7 +2103,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     return true;
   }
   const rr = (a, b) => a + rand() * (b - a);
-  const atk = { left: rr(...ATTACKS.firstAfter), planned: Math.round(rr(ATTACKS.perRun[0] - 0.49, ATTACKS.perRun[1] + 0.49)), done: 0, active: null, id: 0, rolled: 0 };
+  const atk = { sinceEnd: 1e9, left: rr(...ATTACKS.firstAfter), planned: Math.round(rr(ATTACKS.perRun[0] - 0.49, ATTACKS.perRun[1] + 0.49)), done: 0, active: null, id: 0, rolled: 0 };
   const bridgeS = route.theme === "canyon" ? routeStartS + CANYON.river.bridgeAt : null;
   function startAttack(riders = Math.round(rr(ATTACKS.riders[0] - 0.49, ATTACKS.riders[1] + 0.49))) {
     const length = rr(...ATTACKS.length);
@@ -1753,6 +2114,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     if (!atk.active) return;
     emit("attackEnd", { id: atk.active.id, beaten, downs: atk.active.downs });
     atk.active = null;
+    atk.sinceEnd = 0;
     atk.done++;
     atk.left = rr(...ATTACKS.gap);
   }
@@ -1762,16 +2124,61 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
       return;
     }
     if (atk.done >= atk.planned || tow.on || st.stopped || Math.abs(train.speed) < ATTACKS.minSpeed) return;
+    if (hz.active || hz.quiet > 0) return;
     if (atk.rolled < ATTACKS.stationClear) return;
     if (Math.abs(st.s0 - cabS) < ATTACKS.stationClear) return;
     if (bridgeS !== null && Math.abs(train.s - bridgeS) < CANYON.bridge.half + CREW.attackExclude) return;
     atk.left -= dt;
     if (atk.left <= 0) startAttack();
   }
+  const shock = { left: 0 };
+  const hzc = { running: false, tow: false, stopped: false, speed: 0, rolled: 0, toStation: 1e9, toBridge: 1e9, atkBusy: false, atkQuiet: 1e9, trainS: 0, aboard: 0 };
+  const hz = createHazards({
+    route,
+    rand,
+    enabled: HAZARDS.on && !noHazards,
+    host: {
+      emit,
+      economy,
+      setAboard: (n) => {
+        run.aboard = n;
+      },
+      hitEngine: (f) => {
+        sim.pressure = Math.max(0.05, sim.pressure * (1 - f));
+      },
+      forceStop: (sec) => {
+        shock.left = Math.max(shock.left, sec);
+      },
+      seatOk: (seat) => !onGround[seat],
+      payee
+    }
+  });
+  sim.brakeScale = hz.rainBrake;
+  function hazardTick(dt, cabS) {
+    hzc.running = run.state === "running";
+    hzc.tow = tow.on;
+    hzc.stopped = st.stopped;
+    hzc.speed = Math.abs(train.speed);
+    hzc.rolled = atk.rolled;
+    hzc.toStation = st.s0 - cabS;
+    const tb = bridgeS === null ? 1e9 : bridgeS - train.s;
+    hzc.toBridge = tb < -(CANYON.bridge.half + HAZARDS.bridgeClear) ? 1e9 : tb;
+    hzc.atkBusy = !!atk.active || atk.done < atk.planned && atk.left < 8;
+    hzc.atkQuiet = atk.sinceEnd;
+    hzc.trainS = train.s;
+    hzc.aboard = run.aboard;
+    hz.update(dt, hzc);
+  }
   function step(dt) {
     t += dt;
     let a = engine.tick(dt, train.speed, gradeAt(train.s));
     if (tow.on) a = towAccel(dt);
+    if (shock.left > 0) {
+      a = -train.speed / Math.max(shock.left, dt);
+      shock.left -= dt;
+      run.stall = 0;
+    }
+    atk.sinceEnd += dt;
     train.speed = clamp3(train.speed + a * dt, -TRAIN.maxSpeed, TRAIN.maxSpeed);
     if (Math.abs(train.speed) < 1e-4) train.speed = 0;
     train.accel += (a - train.accel) * Math.min(1, dt * 2);
@@ -1834,10 +2241,12 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     run.time += dt;
     economy.state.time = run.time;
     attackTick(dt, cabS);
+    hazardTick(dt, cabS);
     const speed = Math.abs(train.speed);
     if (!run.departed && speed > RUN.departMin) run.departed = true;
-    if (tow.on) return;
-    const stalled = run.departed && !st.stopped && speed < RUN.stallSpeed;
+    if (tow.on || shock.left > 0) return;
+    const dry = sim.coal <= 0 && sim.pressure < 0.06 && speed < 4;
+    const stalled = run.departed && !st.stopped && (speed < RUN.stallSpeed || dry);
     run.stall = stalled ? run.stall + dt : 0;
     if (run.stall >= T.stall) startTow();
   }
@@ -1872,7 +2281,10 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
         return touch(), true;
       case "whistle":
         sim.whistle = m.on === true;
-        if (m.on === true) emit("whistle", { seat });
+        if (m.on === true) {
+          emit("whistle", { seat });
+          hz.whistle(hzc, seat);
+        }
         return true;
       case "shovel": {
         if (t - lastShovel[seat] < SHOVEL_GAP) return false;
@@ -1967,6 +2379,13 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
         emit("penalty", { seat, amount: economy.wrongArrest() });
         return true;
       }
+      case "counter": {
+        const id = Math.floor(num(m.id, 0, 255) ?? -1);
+        if (id < 0 || typeof m.how !== "string" || m.how.length > 12) return false;
+        if (!hz.counter(seat, { id, how: m.how }, hzc)) return false;
+        lastDefence[seat] = t;
+        return true;
+      }
       case "down": {
         const a = atk.active;
         if (!a || a.downs >= a.riders) return false;
@@ -2050,6 +2469,13 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     v.attackId = a ? a.id : 0;
     v.attackRiders = a ? a.riders : 0;
     v.attackDowns = a ? a.downs : 0;
+    const hk = hz.kind;
+    v.hzKind = hk ? KINDS2.indexOf(hk) + 1 : 0;
+    v.hzId = hz.id;
+    v.hzT = hk ? hz.inc.t : 0;
+    v.hzPlanted = hk === "dynamite" && hz.inc.phase === 1;
+    v.hzDist = hk === "dynamite" ? hz.bundle - train.s : hk === "herd" ? hz.herdAt - train.s : -1;
+    v.wx = hk === "sand" ? 3 : hz.weather;
     let mask = 0;
     let humans = 0;
     for (let s = 0; s < seatsMax; s++) {
@@ -2087,6 +2513,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
         pt: sim.patch ? { time: +sim.patch.time.toFixed(1), seams: sim.patch.seams.slice() } : null
       },
       st: { s0: +st.s0.toFixed(2), i: st.index, n: st.name, stopped: st.stopped ? 1 : 0 },
+      hz: { w: hz.weather, id: hz.id, k: hz.kind ? KINDS2.indexOf(hz.kind) + 1 : 0 },
       run: { state: run.state, leg: run.legsDone, legs: R.legs, cash: economy.cash, aboard: run.aboard, stall: +run.stall.toFixed(1), tow: tow.on ? 1 : 0, serial: run.serial }
     };
   }
@@ -2115,6 +2542,9 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
       return lastDenied;
     },
     attack: atk,
+    hz,
+    hzc,
+    shock,
     manifest: man,
     // The room reports each validated pose: is this seat off the train? (A faller lies on the ground while the train pulls away.)
     noteGround(seat, ground) {
@@ -2132,6 +2562,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     isFallen: (seat) => fallenAt[seat] >= 0,
     // Dev/test only: an attack now.
     devAttack: (riders = 3) => startAttack(riders),
+    devHazard: (kind) => hz.devStart(kind, hzc),
     // The train's last car index (the engine is car 0): poses are bounded to it.
     maxCar: 3,
     // engine, tender, two coaches
@@ -2242,6 +2673,10 @@ function encodeSnap(buf, snap, poses) {
   dv.setUint8(o++, clamp4(Math.round(r.stall), 0, 255));
   dv.setUint8(o++, r.tow ? 1 : 0);
   dv.setUint8(o++, r.serial & 255);
+  const hz = snap.hz;
+  dv.setUint8(o++, hz ? hz.w & 255 : 0);
+  dv.setUint8(o++, hz ? hz.id & 255 : 0);
+  dv.setUint8(o++, hz ? hz.k & 255 : 0);
   dv.setFloat32(o, snap.st.s0, true), o += 4;
   dv.setUint8(o++, snap.st.i & 255);
   dv.setUint8(o++, snap.st.stopped ? 1 : 0);
@@ -2258,7 +2693,7 @@ function encodeSnap(buf, snap, poses) {
 }
 function decodeSnap(bytes, out) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (dv.byteLength < 54 || dv.getUint8(0) !== 1) return false;
+  if (dv.byteLength < 57 || dv.getUint8(0) !== 1) return false;
   let o = 1;
   out.t = dv.getUint32(o, true) / 1e3, o += 4;
   out.s = dv.getFloat64(o, true), o += 8;
@@ -2302,6 +2737,9 @@ function decodeSnap(bytes, out) {
   r.stall = dv.getUint8(o++);
   r.tow = dv.getUint8(o++) & 1;
   r.serial = dv.getUint8(o++);
+  out.hz.w = dv.getUint8(o++);
+  out.hz.id = dv.getUint8(o++);
+  out.hz.k = dv.getUint8(o++);
   out.st.s0 = dv.getFloat32(o, true), o += 4;
   out.st.i = dv.getUint8(o++);
   out.st.stopped = dv.getUint8(o++);
@@ -2325,6 +2763,7 @@ function newSnap() {
     e: { p: 0, f: 0, h: 0, w: 0, k: 0, c: 0, tt: 0, th: 0, bt: 0, br: 0, bf: 0, d: false, vl: false, bu: false, wh: false, wn: 0, pt: null, ptSeams: [], ptTime: 0 },
     run: { state: "running", leg: 0, legs: 0, cash: 0, aboard: 0, stall: 0, tow: 0, serial: 0 },
     st: { s0: 0, i: 0, stopped: 0 },
+    hz: { w: 0, id: 0, k: 0 },
     poses: [pose(), pose(), pose()]
   };
 }
@@ -2530,6 +2969,8 @@ export {
   AI_NODES,
   CREW,
   ECONOMY,
+  HAZARDS,
+  KINDS2 as HAZARD_KINDS,
   JOB,
   POSE_MAX,
   ROUTES,
@@ -2539,6 +2980,7 @@ export {
   createAiBody,
   createCrewAi,
   createCrewSim,
+  createHazards,
   decodePoseBytes,
   decodeSnap,
   encodeSnap,
