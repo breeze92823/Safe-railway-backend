@@ -3,6 +3,7 @@ import type { ColyseusTestServer } from "@colyseus/testing";
 
 import type appConfig from "../src/app.config.js";
 import { GUEST_MIGRATE_MAX, PAYOUT_BANK, ROUTES } from "../src/railway/catalog.js";
+import { clean } from "../src/railway/progress.js";
 import { __setRailwayForTest } from "../src/railway/store.js";
 import { testServer } from "./server.js";
 
@@ -10,7 +11,7 @@ import { testServer } from "./server.js";
 const run = (net: number, extra: Record<string, unknown> = {}) => {
   const team = Math.round(net * 0.7);
   const personal = net - team;
-  return { version: 1, route: 1, legs: 3, time: 540, float: 20, ledger: { fares: 150 }, bonus: { amount: 50 }, loan: { repay: 0 }, cashBox: net - 50, net, team, personal, players: [{ id: 0, team, personal, total: net }], rep: 0, ...extra };
+  return { version: 1, route: 1, legs: 3, time: 540, float: 20, ledger: { fares: 150 }, bonus: { amount: 50, aboard: 9 }, counts: { tows: 0 }, loan: { repay: 0 }, cashBox: net - 50, net, team, personal, players: [{ id: 0, team, personal, total: net }], rep: 0, ...extra };
 };
 let n = 0;
 const id = () => `t${++n}`;
@@ -111,5 +112,50 @@ describe("railway saves", () => {
     assert.strictEqual((await ops("g-x", [])).status, 400);
     assert.strictEqual((await ops("guest-1", [])).status, 400);
     assert.strictEqual((await post({ userId: "u9", ops: "nope" })).status, 400);
+  });
+
+  // --- Phase 11: routes ---
+  it("refuses a payout for a route the save has not unlocked, and Route 2 opens after a good Route 1", async () => {
+    let r = await ops("r1", [{ id: id(), kind: "payout", run: run(700, { route: 2, time: 600 }), player: 0 }]);
+    assert.strictEqual(r.data.results[0].ok, false);
+    assert.strictEqual(r.data.results[0].reason, "locked");
+    assert.strictEqual(r.data.progress.wallet, 0);
+    r = await ops("r1", [{ id: id(), kind: "select", route: 2 }]);
+    assert.strictEqual(r.data.results[0].reason, "locked", "cannot select a locked route either");
+    // A forged `unlocked` on the op or the run changes nothing.
+    r = await ops("r1", [{ id: id(), kind: "payout", run: run(300, { unlocked: [2] }), player: 0, unlocked: [2] }]);
+    assert.strictEqual(r.data.results[0].ok, true);
+    assert.deepStrictEqual(r.data.progress.routes.unlocked, [1, 2], "9 aboard and +5 reputation: Route 2 opens");
+    assert.strictEqual(r.data.progress.rep, 5);
+    r = await ops("r1", [{ id: id(), kind: "payout", run: run(900, { route: 2, time: 600 }), player: 0 }]);
+    assert.strictEqual(r.data.results[0].ok, true);
+    assert.strictEqual(r.data.progress.routes.best["2"], 900);
+    r = await ops("r1", [{ id: id(), kind: "select", route: 2 }]);
+    assert.strictEqual(r.data.progress.routes.selected, 2);
+  });
+
+  it("does not unlock Route 2 for a thin train or a towed run, and caps Route 2 payouts and times", async () => {
+    let r = await ops("r2", [{ id: id(), kind: "payout", run: run(300, { bonus: { amount: 0, aboard: 2 } }), player: 0 }]);
+    assert.deepStrictEqual(r.data.progress.routes.unlocked, [1]);
+    r = await ops("r3", [{ id: id(), kind: "payout", run: run(300, { counts: { tows: 1 }, rep: -10 }), player: 0 }]);
+    assert.deepStrictEqual(r.data.progress.routes.unlocked, [1]);
+    assert.strictEqual(r.data.progress.rep, -10);
+    await ops("r4", [{ id: id(), kind: "payout", run: run(300), player: 0 }]);
+    r = await ops("r4", [{ id: id(), kind: "payout", run: run(99999, { route: 2, time: 600 }), player: 0 }]);
+    assert.strictEqual(r.data.progress.wallet, 300 + ROUTES[2].maxPayout);
+    r = await ops("r4", [{ id: id(), kind: "payout", run: run(500, { route: 2, time: 30 }), player: 0 }]);
+    assert.strictEqual(r.data.results[0].reason, "time");
+  });
+
+  it("migrates a v1 save to v2 (old saves load)", () => {
+    const v1 = { version: 1, wallet: 120, owned: ["revolver", "rifle"], equipped: { gun: "rifle" }, train: {}, rep: 5, runs: 3, bestPayout: 400, history: [{ route: 1, net: 250, paid: 250 }], applied: [] as string[], migrated: [] as string[] };
+    const p = clean(v1);
+    assert.strictEqual(p.version, 2);
+    assert.deepStrictEqual(p.routes.unlocked, [1, 2]);
+    assert.strictEqual(p.routes.best["1"], 400);
+    assert.strictEqual(p.wallet, 120);
+    assert.strictEqual(p.equipped.gun, "rifle");
+    assert.deepStrictEqual(clean({ version: 1, wallet: 5 }).routes.unlocked, [1]);
+    assert.deepStrictEqual(clean({ version: 2, routes: { unlocked: [1, 9], selected: 9, best: { 9: 1 } } }).routes, { unlocked: [1], best: {}, selected: 1 });
   });
 });

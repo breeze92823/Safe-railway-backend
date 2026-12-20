@@ -33,15 +33,28 @@ export const FREE = ITEMS.filter((i) => i.price === 0).map((i) => i.id);
 export const DEFAULTS = { gun: "revolver", paint: "paint-red", coat: "coat-rust", whistle: "whistle-std" } as const;
 export const SLOTS = Object.keys(DEFAULTS) as (keyof typeof DEFAULTS)[];
 
-// The bigger tender must never carry enough coal to skip a station: shovels <= 1.8 legs.
-export const TENDER = { shovels: 32, perLeg: 18, maxLegs: 1.8 };
+// The bigger tender must never carry enough coal to skip a station: it holds `legs` legs of a
+// route (client UPGRADES.tender.legs), at most `maxLegs` (rounded to whole shovels, as the client does).
+export const TENDER = { legs: 1.78, maxLegs: 1.8 };
 
 // What a run can plausibly pay one player, per route (client ECONOMY.routes). Route 1: a good
 // run pays ~$300-450 (Phase 10 autopilot runs); the cap leaves room for a great one, no more.
 // minSeconds: the shortest the run can take (3 legs at top speed plus the stops).
-export const ROUTES: Record<number, { maxPayout: number; minSeconds: number }> = {
-  1: { maxPayout: 1200, minSeconds: 180 },
+// Phase 11: Route 1 is 2 legs of 1200 m (about 4 min), Route 2 is 3 legs of 2000 m (about 8 min).
+// shovelsPerLeg: for the tender check. repAboard / unlock mirror the client's ECONOMY.routes:
+// Route 2 opens when a Route 1 run ends with >= 6 aboard and the saved reputation is >= 5.
+export interface RouteRule {
+  maxPayout: number;
+  minSeconds: number;
+  shovelsPerLeg: number;
+  repAboard: number;
+  unlock?: { after: number; aboard: number; rep: number };
+}
+export const ROUTES: Record<number, RouteRule> = {
+  1: { maxPayout: 800, minSeconds: 100, shovelsPerLeg: 12, repAboard: 6 },
+  2: { maxPayout: 2400, minSeconds: 210, shovelsPerLeg: 20, repAboard: 8, unlock: { after: 1, aboard: 6, rep: 5 } },
 };
+export const REP_GAIN = 5;
 // Payouts accrue like tokens: one per PAYOUT_EVERY_MS of real time, banked up to PAYOUT_BANK
 // (so a few runs queued while offline still go through, but a script cannot post a thousand).
 export const PAYOUT_EVERY_MS = 150_000;
@@ -50,7 +63,7 @@ export const PAYOUT_BANK = 3;
 // guest saves live in the browser and cannot be checked.
 export const GUEST_MIGRATE_MAX = 5000;
 
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 export const HISTORY = 10;
 export const APPLIED_MAX = 64;
 export const OPS_PER_CALL = 32;

@@ -1,4 +1,4 @@
-import { APPLIED_MAX, DEFAULTS, FREE, GUEST_MIGRATE_MAX, HISTORY, ITEM, ROUTES, SAVE_VERSION, SLOTS, TENDER } from "./catalog.js";
+import { APPLIED_MAX, DEFAULTS, FREE, GUEST_MIGRATE_MAX, HISTORY, ITEM, REP_GAIN, ROUTES, SAVE_VERSION, SLOTS, TENDER } from "./catalog.js";
 
 // The saved progress and the ops that change it (Phase 10): the server's copy of the client's
 // src/save/progress.js rules, plus the checks only the server can make (its price list, its saved
@@ -7,6 +7,8 @@ import { APPLIED_MAX, DEFAULTS, FREE, GUEST_MIGRATE_MAX, HISTORY, ITEM, ROUTES, 
 export interface RunSummary {
   version: number;
   route: number;
+  aboard: number;
+  tows: number;
   legs: number;
   time: number;
   float: number;
@@ -29,6 +31,7 @@ export interface Progress {
   owned: string[];
   equipped: Record<string, string>;
   train: Record<string, { paid: Record<string, number> }>;
+  routes: { unlocked: number[]; best: Record<string, number>; selected: number };
   rep: number;
   runs: number;
   bestPayout: number;
@@ -41,7 +44,7 @@ const int = (v: unknown, lo = 0, hi = 1e12) => (typeof v === "number" && Number.
 const str = (v: unknown, max = 64) => (typeof v === "string" ? v.slice(0, max) : "");
 
 export function fresh(): Progress {
-  return { version: SAVE_VERSION, wallet: 0, owned: FREE.slice(), equipped: { ...DEFAULTS }, train: {}, rep: 0, runs: 0, bestPayout: 0, history: [], applied: [], migrated: [] };
+  return { version: SAVE_VERSION, wallet: 0, owned: FREE.slice(), equipped: { ...DEFAULTS }, train: {}, routes: { unlocked: [1], best: {}, selected: 1 }, rep: 0, runs: 0, bestPayout: 0, history: [], applied: [], migrated: [] };
 }
 
 export function summary(r: any): RunSummary | null {
@@ -53,6 +56,8 @@ export function summary(r: any): RunSummary | null {
   return {
     version: 1,
     route: int(r.route, 1, 6),
+    aboard: int(typeof r.bonus === "object" ? r.bonus?.aboard : r.aboard, 0, 99),
+    tows: int(r.counts?.tows ?? r.tows, 0, 99),
     legs: int(r.legs, 0, 20),
     time: int(r.time, 0, 36000),
     float: int(r.float),
@@ -70,9 +75,40 @@ export function summary(r: any): RunSummary | null {
   };
 }
 
+// 1 -> 2 (Phase 11, routes). A v1 save that finished any run has finished Route 1, so Route 2 is
+// open; best payouts per route are rebuilt from the kept history and the saved best.
+function upgrade(p: any): any {
+  if (int(p?.version, 0, 99) >= 2) return p;
+  const best: Record<number, number> = {};
+  for (const h of Array.isArray(p.history) ? p.history : []) {
+    const r = int(h?.route, 1, 6);
+    best[r] = Math.max(best[r] ?? 0, int(h?.paid ?? h?.net));
+  }
+  if (int(p.bestPayout) > 0) best[1] = Math.max(best[1] ?? 0, int(p.bestPayout));
+  const unlocked = [1];
+  if (int(p.runs) > 0 || best[1] > 0) unlocked.push(2);
+  return { ...p, routes: { unlocked, best, selected: 1 }, version: 2 };
+}
+
+function cleanRoutes(r: any): Progress["routes"] {
+  const unlocked = new Set<number>([1]);
+  if (Array.isArray(r?.unlocked)) for (const id of r.unlocked) if (ROUTES[id]) unlocked.add(id);
+  const best: Record<string, number> = {};
+  if (r?.best && typeof r.best === "object") for (const id of Object.keys(r.best)) if (ROUTES[+id]) best[id] = int(r.best[id]);
+  const selected = unlocked.has(r?.selected) ? r.selected : 1;
+  return { unlocked: [...unlocked].sort((a, b) => a - b), best, selected };
+}
+
+// Reputation a finished run earns: its own change (a tow costs) plus the clean-run gain.
+function repChange(run: RunSummary): number {
+  const R = ROUTES[run.route];
+  const gain = R && run.aboard >= R.repAboard && !run.tows ? REP_GAIN : 0;
+  return Math.max(-1e5, Math.min(1e5, run.rep)) + gain;
+}
+
 // Bounds and cleans any stored or client-sent save (unknown fields dropped).
 export function clean(raw: any): Progress {
-  const p = raw && typeof raw === "object" ? raw : {};
+  const p = upgrade(raw && typeof raw === "object" ? raw : {});
   const out = fresh();
   out.wallet = int(p.wallet);
   const owned = new Set(FREE);
@@ -90,7 +126,8 @@ export function clean(raw: any): Progress {
       out.train[id] = { paid };
     }
   }
-  out.rep = int(p.rep, -1e6, 1e6);
+  out.routes = cleanRoutes(p.routes);
+  out.rep = int(p.rep ?? 0, -1e6, 1e6);
   out.runs = int(p.runs);
   out.bestPayout = int(p.bestPayout);
   out.history = Array.isArray(p.history) ? (p.history.slice(-HISTORY).map(summary).filter(Boolean) as RunSummary[]) : [];
@@ -121,6 +158,7 @@ export interface Result {
   ok: boolean;
   reason?: string;
   delta?: number;
+  unlocked?: number[];
 }
 
 // Apply one client op on the server. Mutates p (and the payout clock).
@@ -142,6 +180,8 @@ export function applyOp(p: Progress, op: any, clock: Clock, who = "me"): Result 
       if (!run || n < 0) return { id, ok: false, reason: "books" };
       const R = ROUTES[run.route];
       if (!R) return { id, ok: false, reason: "route" };
+      // The route must be unlocked in the SAVED progress (never in what the client says).
+      if (!p.routes.unlocked.includes(run.route)) return { id, ok: false, reason: "locked" };
       if (run.time < R.minSeconds) return { id, ok: false, reason: "time" };
       if (clock.tokens < 1) return { id, ok: false, reason: "rate" };
       clock.tokens -= 1;
@@ -149,16 +189,25 @@ export function applyOp(p: Progress, op: any, clock: Clock, who = "me"): Result 
       p.wallet += n;
       p.runs++;
       p.bestPayout = Math.max(p.bestPayout, n);
-      p.rep = run.rep;
+      p.routes.best[run.route] = Math.max(p.routes.best[run.route] ?? 0, n);
+      p.rep = Math.max(-1e6, Math.min(1e6, p.rep + repChange(run)));
+      // The unlock is decided here from the books and the saved reputation, never sent by the client.
+      const opened: number[] = [];
+      for (const [rid, rule] of Object.entries(ROUTES)) {
+        const u = rule.unlock;
+        if (u && u.after === run.route && run.aboard >= u.aboard && p.rep >= u.rep && !p.routes.unlocked.includes(+rid)) opened.push(+rid);
+      }
+      for (const rid of opened) p.routes.unlocked.push(rid);
+      p.routes.unlocked.sort((a, b) => a - b);
       p.history.push({ ...run, at: clock.now, paid: n });
       if (p.history.length > HISTORY) p.history.splice(0, p.history.length - HISTORY);
-      return done({ id, ok: true, delta: n });
+      return done({ id, ok: true, delta: n, unlocked: opened });
     }
     case "buy": {
       const it = ITEM.get(str(op.item));
       if (!it) return { id, ok: false, reason: "item" };
       if (owns(p, it.id)) return { id, ok: false, reason: "owned" };
-      if (it.id === "tender" && TENDER.shovels > TENDER.perLeg * TENDER.maxLegs) return { id, ok: false, reason: "cap" };
+      if (it.id === "tender" && Object.values(ROUTES).some((r) => Math.round(r.shovelsPerLeg * TENDER.legs) > Math.floor(r.shovelsPerLeg * TENDER.maxLegs + 1e-6))) return { id, ok: false, reason: "cap" };
       if (p.wallet < it.price) return { id, ok: false, reason: "funds" };
       p.wallet -= it.price;
       if (it.train) p.train[it.id] = { paid: { [who]: it.price } };
@@ -170,6 +219,13 @@ export function applyOp(p: Progress, op: any, clock: Clock, who = "me"): Result 
       const it = ITEM.get(str(op.item));
       if (!it || it.slot !== op.slot || !owns(p, it.id)) return { id, ok: false, reason: "item" };
       p.equipped[it.slot] = it.id;
+      return done({ id, ok: true, delta: 0 });
+    }
+    case "select": {
+      const rid = int(op.route, 0, 99);
+      if (!ROUTES[rid] || !p.routes.unlocked.includes(rid)) return { id, ok: false, reason: "locked" };
+      if (p.routes.selected === rid) return { id, ok: true, reason: "same", delta: 0 };
+      p.routes.selected = rid;
       return done({ id, ok: true, delta: 0 });
     }
     case "migrate": {
@@ -201,6 +257,10 @@ export function applyOp(p: Progress, op: any, clock: Clock, who = "me"): Result 
       p.wallet += add;
       p.runs += Math.min(g.runs, 1000);
       p.bestPayout = Math.max(p.bestPayout, Math.min(g.bestPayout, ROUTES[1].maxPayout));
+      // A guest's unlocks stand (a guest save cannot be checked, and the payout caps still bind).
+      for (const rid of g.routes.unlocked) if (!p.routes.unlocked.includes(rid)) p.routes.unlocked.push(rid);
+      p.routes.unlocked.sort((a, b) => a - b);
+      for (const [rid, v] of Object.entries(g.routes.best)) p.routes.best[rid] = Math.max(p.routes.best[rid] ?? 0, Math.min(v, ROUTES[+rid].maxPayout));
       p.history = p.history.concat(g.history).sort((a, b) => a.at - b.at).slice(-HISTORY);
       p.migrated.push(gid);
       if (p.migrated.length > 32) p.migrated.splice(0, p.migrated.length - 32);
