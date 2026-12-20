@@ -1,0 +1,57 @@
+// Iron Frontier Railway: the server's own price list and plausibility limits (Phase 10).
+// Keep in step by hand with the client's src/config.js SHOP / UPGRADES / ECONOMY / SAVE. The
+// server never takes a price, a wallet or an item from the client: purchases are checked here.
+// Everything is in dollars earned in play; nothing is sold for premium currency or real money.
+
+export interface Item {
+  id: string;
+  price: number;
+  slot: "gun" | "paint" | "coat" | "whistle" | null; // null = passive upgrade
+  train?: boolean; // owned by the train (co-op can split it later)
+}
+
+export const ITEMS: Item[] = [
+  { id: "revolver", price: 0, slot: "gun" },
+  { id: "rifle", price: 450, slot: "gun" },
+  { id: "lasso2", price: 600, slot: null },
+  { id: "tender", price: 1100, slot: null, train: true },
+  { id: "boiler", price: 1000, slot: null, train: true },
+  { id: "brake", price: 900, slot: null, train: true },
+  { id: "paint-red", price: 0, slot: "paint" },
+  { id: "paint-crimson", price: 225, slot: "paint" },
+  { id: "paint-forest", price: 225, slot: "paint" },
+  { id: "paint-navy", price: 225, slot: "paint" },
+  { id: "coat-rust", price: 0, slot: "coat" },
+  { id: "coat-duster", price: 200, slot: "coat" },
+  { id: "coat-indigo", price: 200, slot: "coat" },
+  { id: "whistle-std", price: 0, slot: "whistle" },
+  { id: "whistle-chime", price: 175, slot: "whistle" },
+  { id: "whistle-shriek", price: 175, slot: "whistle" },
+];
+export const ITEM = new Map(ITEMS.map((i) => [i.id, i]));
+export const FREE = ITEMS.filter((i) => i.price === 0).map((i) => i.id);
+export const DEFAULTS = { gun: "revolver", paint: "paint-red", coat: "coat-rust", whistle: "whistle-std" } as const;
+export const SLOTS = Object.keys(DEFAULTS) as (keyof typeof DEFAULTS)[];
+
+// The bigger tender must never carry enough coal to skip a station: shovels <= 1.8 legs.
+export const TENDER = { shovels: 32, perLeg: 18, maxLegs: 1.8 };
+
+// What a run can plausibly pay one player, per route (client ECONOMY.routes). Route 1: a good
+// run pays ~$300-450 (Phase 10 autopilot runs); the cap leaves room for a great one, no more.
+// minSeconds: the shortest the run can take (3 legs at top speed plus the stops).
+export const ROUTES: Record<number, { maxPayout: number; minSeconds: number }> = {
+  1: { maxPayout: 1200, minSeconds: 180 },
+};
+// Payouts accrue like tokens: one per PAYOUT_EVERY_MS of real time, banked up to PAYOUT_BANK
+// (so a few runs queued while offline still go through, but a script cannot post a thousand).
+export const PAYOUT_EVERY_MS = 150_000;
+export const PAYOUT_BANK = 3;
+// A guest save carried into an account brings at most this much (wallet + items, in dollars):
+// guest saves live in the browser and cannot be checked.
+export const GUEST_MIGRATE_MAX = 5000;
+
+export const SAVE_VERSION = 1;
+export const HISTORY = 10;
+export const APPLIED_MAX = 64;
+export const OPS_PER_CALL = 32;
+export const USER_ID_MAX = 128;

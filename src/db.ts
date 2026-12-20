@@ -81,6 +81,12 @@ export async function connectDb(): Promise<void> {
   }
 }
 
+// Iron Frontier Railway saves (src/railway/): their own collection, separate from the old
+// PlayerDoc above. Null without Mongo (the railway store then keeps them in memory / a dev file).
+export function getCollection<T extends { _id: string }>(name: string): Collection<T> | null {
+  return client ? client.db().collection<T>(name) : null;
+}
+
 // Null whenever Mongo is unset/unreachable -- every caller must treat that as "skip persistence".
 export function getPlayers(): Collection<PlayerDoc> | null {
   return players;

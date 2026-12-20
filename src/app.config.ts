@@ -3,6 +3,7 @@ import { defineServer, defineRoom, monitor, playground, WebSocketTransport } fro
 
 import { WorldRoom } from "./rooms/WorldRoom.js";
 import { MAX_PAYLOAD_BYTES } from "./constants.js";
+import { railwayRoutes } from "./railway/routes.js";
 
 const server = defineServer({
   // saveProgress carries the owned boats/engines/trails/pets, over the default 4 KB message cap.
@@ -24,6 +25,9 @@ const server = defineServer({
     app.use(cors({
       origin: process.env.CLIENT_ORIGIN || "*",
     }));
+
+    // Iron Frontier Railway saves (src/railway/routes.ts).
+    railwayRoutes(app);
 
     // Dev-only tooling -- never expose in production.
     if (process.env.NODE_ENV !== "production") {
