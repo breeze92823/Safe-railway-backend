@@ -188,7 +188,8 @@ export class CrewRoom extends Room {
   private async makeSim(account: string, options: Join) {
     const save = await loadSave(account);
     const wanted = Number(options?.route);
-    const route = save.routes.unlocked.includes(wanted) ? wanted : save.routes.selected;
+    // The hub (src/hub) names the route when it makes the room (server side only); else the first joiner's own pick.
+    const route = this.hubRoute ? this.hubRoute : save.routes.unlocked.includes(wanted) ? wanted : save.routes.selected;
     this.routeId = routeById(route).id;
     this.upgrades = { tender: owns(save, "tender"), boiler: owns(save, "boiler"), brake: owns(save, "brake") };
     if (devAuthAllowed() && Number(options?.timeScale) > 1) this.timeScale = Math.min(40, Number(options.timeScale));
@@ -337,7 +338,10 @@ export class CrewRoom extends Room {
     this.broadcast("restart", { snap: next.snapshot() });
   }
 
-  onCreate() {
+  private hubRoute = 0;
+  onCreate(options?: { route?: number }) {
+    const r = Number(options?.route);
+    if (Number.isInteger(r) && r > 0 && routeById(r).id === r) this.hubRoute = r;
     this.setSimulationInterval((ms) => {
       if (!this.sim) return;
       this.acc += Math.min(0.25, ms / 1000) * this.timeScale;

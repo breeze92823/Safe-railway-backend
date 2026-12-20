@@ -4,6 +4,7 @@ import { defineServer, defineRoom, monitor, playground, WebSocketTransport } fro
 import { WorldRoom } from "./rooms/WorldRoom.js";
 import { MAX_PAYLOAD_BYTES } from "./constants.js";
 import { CrewRoom } from "./crew/CrewRoom.js";
+import { HubRoom } from "./hub/HubRoom.js";
 import { railwayRoutes } from "./railway/routes.js";
 
 const server = defineServer({
@@ -14,6 +15,7 @@ const server = defineServer({
     // The client calls joinOrCreate("world", ...). Progress is shared across rooms via Mongo.
     world: defineRoom(WorldRoom),
     crew: defineRoom(CrewRoom),
+    hub: defineRoom(HubRoom),
   },
 
   express: (app) => {
