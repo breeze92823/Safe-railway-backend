@@ -24,5 +24,6 @@ export const CREW: any;
 export const WEAPONS: any;
 export const HAZARDS: any;
 export const FEATURES: any;
+export const BOSS: any;
 export function createHazards(opts: any): any;
 export const HAZARD_KINDS: string[];

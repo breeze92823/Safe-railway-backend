@@ -1,6 +1,6 @@
 import assert from "assert";
 
-import { FEATURES, HAZARDS, createCrewSim } from "../src/shared/crewSim.js";
+import { BOSS, FEATURES, HAZARDS, createCrewSim } from "../src/shared/crewSim.js";
 import { ROUTES } from "../src/railway/catalog.js";
 import { botStep, newBot } from "./crewBot.js";
 
@@ -103,5 +103,82 @@ describe("Routes 3-6 and their features (Phase 16b)", () => {
     sim = stop(2, [10, 10]);
     const a = arrest(sim, { helper: true });
     assert.strictEqual(a.ok, false, "a forged accomplice claim on Route 2 is refused");
+  });
+
+  // --- Phase 16c: the gang boss and snow ---
+  function bossSim(route = 5) {
+    const sim: any = createCrewSim({ routeId: route, rand: mulberry(11), noHazards: true });
+    sim.setMode(0, "human");
+    sim.setMode(1, "ai");
+    sim.setMode(2, "ai");
+    sim.train.speed = 13;
+    sim.devBoss();
+    return sim;
+  }
+  const evs = (sim: any) => sim.drainEvents();
+
+  it("the boss has three phases: escorts, the armoured-horse duel, a human finish; the bounty is money only and paid once", () => {
+    const sim = bossSim(5);
+    let ev = evs(sim);
+    assert.ok(ev.find((e: any) => e.k === "boss" && e.hp === BOSS.hp[5] && e.escorts === BOSS.escorts[5]));
+    // Phase 1: hits on him do not count until every escort is down.
+    assert.strictEqual(sim.command(0, { c: "bossHit", part: "rider", w: 1 }), false);
+    for (let i = 0; i < BOSS.escorts[5]; i++) assert.ok(sim.command(i % 3 === 1 ? 1 : 0, { c: "down" }));
+    ev = evs(sim);
+    assert.ok(ev.find((e: any) => e.k === "bossPhase" && e.phase === 2));
+    assert.ok(sim.attack.active, "the escorts falling does not end the fight");
+    // Phase 2: the horse is armoured; only the rider counts.
+    assert.strictEqual(sim.command(0, { c: "bossHit", part: "horse", w: 1 }), false);
+    let n = 0;
+    for (let i = 0; i < 400 && sim.boss.state.phase < 3; i++) {
+      sim.step(1 / 30);
+      if (i % 6 === 0 && sim.command(0, { c: "bossHit", part: "rider", w: 2 })) n++;
+    }
+    assert.strictEqual(sim.boss.state.phase, 3);
+    // Phase 3: hits take him to 1 and no further; the AI can never land the last point.
+    for (let i = 0; i < 400; i++) {
+      sim.step(1 / 30);
+      if (i % 6 === 0) sim.command(1, { c: "bossHit", part: "rider", w: 2 });
+    }
+    assert.strictEqual(sim.boss.state.hp, 1);
+    assert.strictEqual(sim.command(1, { c: "bossFinish", how: "rope" }), false, "an AI seat never finishes him");
+    assert.strictEqual(sim.command(0, { c: "bossFinish", how: "bullet" }), false);
+    const cash = sim.economy.cash;
+    assert.ok(sim.command(0, { c: "bossFinish", how: "shove" }));
+    ev = evs(sim);
+    const end = ev.find((e: any) => e.k === "bossEnd");
+    assert.ok(end && end.how === "down" && end.amount === BOSS.bounty[5]);
+    assert.ok(sim.economy.cash >= cash, "the bounty only adds");
+    assert.ok(!sim.attack.active, "the attack ends with the boss");
+    assert.strictEqual(sim.command(0, { c: "bossFinish", how: "rope" }), false, "once");
+  });
+
+  it("a hit flood is capped by the seat's rate, and an escape costs a bounded part of the box and never fails the run", () => {
+    const sim = bossSim(6);
+    for (let i = 0; i < BOSS.escorts[6]; i++) sim.command(0, { c: "down" });
+    let counted = 0;
+    for (let i = 0; i < 200; i++) if (sim.command(0, { c: "bossHit", part: "rider", w: 2 })) counted++; // no time passes
+    assert.ok(counted <= BOSS.hitRate, `counted ${counted}`);
+    evs(sim);
+    const before = sim.economy.cash;
+    for (let i = 0; i < 30 * (BOSS.length + 5); i++) sim.step(1 / 30);
+    const end = evs(sim).find((e: any) => e.k === "bossEnd");
+    assert.ok(end && end.how === "escaped");
+    assert.ok(end.amount <= BOSS.robCap && sim.economy.cash >= 0 && sim.economy.cash >= before - BOSS.robCap);
+    assert.notStrictEqual(sim.run.state, "payout");
+    assert.ok(!sim.attack.active);
+  });
+
+  it("only Routes 5-6 roll a boss, and snow is a weather the room rolls (weaker brake)", () => {
+    assert.ok(!BOSS.chance[3] && !BOSS.chance[4] && BOSS.chance[5] > 0 && BOSS.chance[6] > 0);
+    let snow = 0;
+    for (let seed = 1; seed <= 60; seed++) {
+      const sim: any = createCrewSim({ routeId: 5, rand: mulberry(seed) });
+      if (sim.hz.weather === 3) {
+        snow++;
+        assert.ok(sim.hz.rainBrake < 0.9 && sim.hz.rainBrake > 0.8);
+      }
+    }
+    assert.ok(snow > 8 && snow < 35, `snow in ${snow} of 60`);
   });
 });

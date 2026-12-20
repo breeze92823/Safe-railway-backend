@@ -103,6 +103,28 @@ var CANYON = {
   sky: { zenith: "#3b78b8", horizon: "#eab68a", sunColor: "#ffe2bd", hemiGround: "#b8643e", sunElevation: 52 },
   night: { horizon: "#46304e" }
 };
+var BOSS = {
+  chance: { 5: 0.3, 6: 0.4 },
+  // per run, rolled once; Routes 3-4 never have one
+  minRun: 90,
+  // s of running before it may begin
+  hp: { 5: 30, 6: 40 },
+  // points (a revolver hit 1, a rifle hit 2)
+  escorts: { 5: 4, 6: 5 },
+  length: 120,
+  // s: the gang rides off after this long
+  hitRate: 6,
+  // hits a second one seat can land (the weapons' own rates are lower: this is only a cap)
+  phases: [1, 0.66, 0.33],
+  // hp share at which phase 1, 2, 3 begin
+  bounty: { 5: 700, 6: 1100 },
+  // $ for the crew when he goes down (money only)
+  robCap: 150,
+  // $: what an escape can take from the cash box at most
+  robShare: [0.12, 0.2],
+  names: ["The Cinder Kings", "The Black Hollow Gang", "The Ash Creek Riders", "The Widowmakers"],
+  bosses: ["Big Jack Calloway", "Red Hannah Vane", "Tom Ironside", 'Silas "Hush" Boone']
+};
 var FEATURES = {
   warn: 3,
   // s of warning bell before a portal (the player's speed decides the distance)
@@ -466,12 +488,16 @@ var HAZARDS = {
   // hazards per run by route (each kind at most once)
   chance: { 1: { herd: 0.5 }, 2: { uncoupler: 0.6, dynamite: 0.6, herd: 0.35, sand: 0.3 }, 3: { uncoupler: 0.6, dynamite: 0.6, herd: 0.3 }, 4: { uncoupler: 0.6, dynamite: 0.6, herd: 0.25 }, 5: { uncoupler: 0.6, dynamite: 0.6, herd: 0.2 }, 6: { uncoupler: 0.7, dynamite: 0.6, herd: 0.2, sand: 0.2 } },
   // per run
-  weather: { 1: { night: 0.25 }, 2: { night: 0.2, rain: 0.25 }, 3: { night: 0.2, rain: 0.2 }, 4: { night: 0.2, rain: 0.25 }, 5: { night: 0.2, rain: 0.15 }, 6: { night: 0.2, rain: 0.25 } },
+  weather: { 1: { night: 0.25 }, 2: { night: 0.2, rain: 0.25 }, 3: { night: 0.2, rain: 0.2 }, 4: { night: 0.2, rain: 0.25 }, 5: { night: 0.15, rain: 0.1, snow: 0.35 }, 6: { night: 0.2, rain: 0.25, snow: 0.1 } },
   // exclusive, rolled once per run (0 none, 1 night, 2 rain)
   need: { uncoupler: 360, dynamite: 420, herd: 330, sand: 800 },
   // m of line to the next stop a hazard needs to start
   rain: { brake: 0.85 },
   // the brake bites 15% less (the warning distances allow for it)
+  snow: { brake: 0.88 },
+  // snow (weather 3, Phase 16c): the brake bites 12% less, roofs are icy (ICE)
+  ice: { traction: 0.3, shove: 1.3, ai: 0.7 },
+  // roof walking traction x, shove knock x, the AI's roof walking speed x
   uncoupler: { ride: 7, pull: 10, grace: 0.6, share: 0.5, refundCap: 60, fine: 30, total: 90, reward: 5, hows: ["shot", "roped", "shoved"] },
   dynamite: { ride: 6, radius: 35, trigger: 12, brakeDecel: 1, margin: 1.4, near: 60, min: 220, max: 480, fuseMin: 9, fuseMax: 30, finePct: 0.08, fineCap: 45, stop: 3, pressure: 0.12, reward: 5, shootRange: 230, spook: 0.5, hows: ["bundle", "down"] },
   herd: { cows: [4, 8], min: 180, max: 420, whistle: [100, 320], scatter: 3, wait: 4, finePct: 0.05, fineCap: 20, stop: 2.5, pressure: 0.04, hitSpeed: 2, timeout: 60 },
@@ -1378,6 +1404,8 @@ function newView() {
     attackId: 0,
     attackRiders: 0,
     attackDowns: 0,
+    bossPhase: 0,
+    // Phase 16c: 0 no boss, 1 escorts, 2 duel, 3 finish (the AI shoots him in 2 and 3, but never lands the last point)
     // Phase 15: what a human sees of a special bandit or event (the HUD cue, the chip's metres, the sky): kind 0 none 1 uncoupler 2 dynamite 3 herd 4 sand
     hzKind: 0,
     hzId: 0,
@@ -1424,6 +1452,7 @@ function createCrewAi({ gate, rand = Math.random, level = AI.level, seats = 3 } 
     loan: { c: "loan" },
     fire: { c: "fire", gun: "revolver" },
     down: { c: "down" },
+    bossHit: { c: "bossHit", part: "rider", w: 1 },
     arrestOk: { c: "arrest", ok: true },
     arrestBad: { c: "arrest", ok: false },
     rescue: { c: "rescue", seat: 0 },
@@ -1493,7 +1522,7 @@ function createCrewAi({ gate, rand = Math.random, level = AI.level, seats = 3 } 
   function assign() {
     urg[1] = v.running && !v.tow ? v.stopped ? 1 : 2 : 0;
     urg[2] = v.running && v.stopped && v.legsDone < v.legs && shared.stationDone !== v.legsDone ? 2.5 : 0;
-    urg[3] = v.attackOn && v.attackDowns < v.attackRiders ? 4 : v.hzKind === 1 ? 4.5 : v.hzKind === 2 && v.hzPlanted && v.hzDist > 0 && v.hzDist < 125 ? 3 : 0;
+    urg[3] = v.attackOn && (v.attackDowns < v.attackRiders || v.bossPhase >= 2) ? 4 : v.hzKind === 1 ? 4.5 : v.hzKind === 2 && v.hzPlanted && v.hzDist > 0 && v.hzDist < 125 ? 3 : 0;
     for (const b of brains) {
       if (!b.on || !b.job) continue;
       if (v.held[b.job] || urg[b.job] <= 0 && now - b.since >= AI.hold) b.job = 0;
@@ -1754,12 +1783,14 @@ function createCrewAi({ gate, rand = Math.random, level = AI.level, seats = 3 } 
       b.hits = 0;
       b.reloadUntil = 0;
     }
-    if (now < b.engageAt || now < b.shotAt || now < b.reloadUntil || v.attackDowns >= v.attackRiders) return;
+    if (now < b.engageAt || now < b.shotAt || now < b.reloadUntil || v.attackDowns >= v.attackRiders && v.bossPhase < 2) return;
     if (!send(b, M.fire)) return;
     act(b, ACT.aim);
     b.shotAt = now + rr(L.shotGap[0], L.shotGap[1]);
     if (++b.shots % WEAPONS.revolver.rounds === 0) b.reloadUntil = now + WEAPONS.revolver.reloadTime + 0.4;
-    if (rand() < L.aim && ++b.hits >= AI.hitsPerDown) {
+    if (v.bossPhase >= 2) {
+      if (rand() < L.aim * 0.5) send(b, M.bossHit);
+    } else if (rand() < L.aim && ++b.hits >= AI.hitsPerDown) {
       b.hits = 0;
       send(b, M.down);
     }
@@ -1895,10 +1926,10 @@ function createHazards({ route, rand = Math.random, host, enabled = true }) {
     const w = HAZARDS.weather[rid] || {};
     const r = rand();
     let acc = 0;
-    for (const k of ["night", "rain"]) {
+    for (const k of ["night", "rain", "snow"]) {
       acc += w[k] || 0;
       if (r < acc) {
-        weather = k === "night" ? 1 : 2;
+        weather = k === "night" ? 1 : k === "rain" ? 2 : 3;
         break;
       }
     }
@@ -1917,7 +1948,7 @@ function createHazards({ route, rand = Math.random, host, enabled = true }) {
   }
   roll();
   const inc = { on: false, id: 0, kind: "", t: 0, seed: 0, at: 0, len: 0, phase: 0, fuse: 0, spooked: false, willSpook: false, spookAt: 0, cows: 0, waitT: 0, countered: false, how: "" };
-  const rainK = () => weather === 2 ? HAZARDS.rain.brake : 1;
+  const rainK = () => weather === 2 ? HAZARDS.rain.brake : weather === 3 ? HAZARDS.snow.brake : 1;
   function finish(how, extra) {
     host.emit("hazEnd", extra ? { id: inc.id, kind: inc.kind, how, ...extra } : { id: inc.id, kind: inc.kind, how });
     const i = plan.indexOf(inc.kind);
@@ -2200,6 +2231,124 @@ function createLimits({ features, host }) {
   };
 }
 
+// src/shared/boss.js
+function createBoss({ route, rand = Math.random, host, enabled = true }) {
+  const rid = route.id;
+  const rr = (a, b) => a + rand() * (b - a);
+  const st = {
+    planned: enabled && rand() < (BOSS.chance[rid] || 0),
+    done: false,
+    on: false,
+    id: 0,
+    hp: 0,
+    max: 0,
+    phase: 0,
+    t: 0,
+    escorts: 0,
+    escortsDown: 0,
+    gang: 0,
+    boss: 0,
+    hpDirty: 0,
+    hpSent: -1,
+    waitFinish: 0
+  };
+  const tokens = [BOSS.hitRate, BOSS.hitRate, BOSS.hitRate, BOSS.hitRate];
+  let serial = 0;
+  function setPhase(p) {
+    if (st.phase === p) return;
+    st.phase = p;
+    host.emit("bossPhase", { id: st.id, phase: p });
+  }
+  function finishFight(how, seat = -1) {
+    if (!st.on) return;
+    st.on = false;
+    st.done = true;
+    let amount = 0;
+    if (how === "down") {
+      amount = BOSS.bounty[rid] ?? 0;
+      host.economy.saved(amount, host.payee(seat));
+    } else {
+      amount = host.economy.fine("robbed", Math.min(BOSS.robCap, Math.round(host.economy.cash * rr(...BOSS.robShare))));
+    }
+    host.emit("bossEnd", { id: st.id, how, amount, seat });
+    host.onEnd?.(how === "down");
+  }
+  return {
+    get planned() {
+      return st.planned && !st.done;
+    },
+    get on() {
+      return st.on;
+    },
+    get state() {
+      return st;
+    },
+    // May the boss take the next attack slot (run time in seconds)?
+    want(runTime) {
+      return st.planned && !st.done && !st.on && runTime >= BOSS.minRun;
+    },
+    // Begin: returns the escort count the attack must roll.
+    start() {
+      st.on = true;
+      st.id = ++serial;
+      st.max = st.hp = BOSS.hp[rid] ?? 30;
+      st.phase = 0;
+      st.t = 0;
+      st.escorts = BOSS.escorts[rid] ?? 4;
+      st.escortsDown = 0;
+      st.gang = Math.floor(rand() * BOSS.names.length);
+      st.boss = Math.floor(rand() * BOSS.bosses.length);
+      st.hpSent = -1;
+      st.waitFinish = 0;
+      for (let i = 0; i < tokens.length; i++) tokens[i] = BOSS.hitRate;
+      host.emit("boss", { id: st.id, gang: st.gang, boss: st.boss, hp: st.hp, escorts: st.escorts });
+      setPhase(1);
+      return st.escorts;
+    },
+    // An escort rider went down (the attack's own `down` claim, already counted by the owner).
+    escortDown() {
+      if (!st.on || st.phase !== 1) return;
+      if (++st.escortsDown >= st.escorts) setPhase(2);
+    },
+    // A claimed hit on the boss: { part: 'rider' | 'horse', w: 1 | 2 }. True when it counted.
+    hit(seat, part, w) {
+      if (!st.on || st.phase < 2 || !(seat >= 0 && seat < tokens.length) || tokens[seat] < 1) return false;
+      tokens[seat]--;
+      if (part !== "rider") return false;
+      const dmg = w === 2 ? 2 : 1;
+      const floor = st.phase === 3 ? 1 : 0;
+      st.hp = Math.max(floor, st.hp - dmg);
+      st.hpDirty = 1;
+      if (st.phase === 2 && st.hp <= st.max * BOSS.phases[2]) setPhase(3);
+      if (st.phase === 3 && st.hp <= 1) st.waitFinish = 1;
+      return true;
+    },
+    // The last point: a rope or a shove from a human seat once he has been brought down to 1.
+    finish(seat, how) {
+      if (!st.on || st.phase !== 3 || st.hp > 1 || how !== "rope" && how !== "shove" || !host.isHuman(seat)) return false;
+      st.hp = 0;
+      host.emit("bossHp", { id: st.id, hp: 0, max: st.max, phase: 3 });
+      finishFight("down", seat);
+      return true;
+    },
+    update(dt) {
+      if (!st.on) return;
+      st.t += dt;
+      for (let i = 0; i < tokens.length; i++) tokens[i] = Math.min(BOSS.hitRate, tokens[i] + BOSS.hitRate * dt);
+      if (st.hpDirty && st.hp !== st.hpSent && (st.hpDirty -= dt * 5) <= 0) {
+        st.hpDirty = 0;
+        st.hpSent = st.hp;
+        host.emit("bossHp", { id: st.id, hp: st.hp, max: st.max, phase: st.phase });
+      }
+      if (st.t >= BOSS.length) finishFight("escaped");
+    },
+    // The attack ended some other way (a stop): the gang breaks off, the boss is gone.
+    abort() {
+      if (st.on) finishFight("escaped");
+    }
+  };
+}
+
 // src/shared/crewSim.js
 var clamp3 = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
 var PG = PASSENGERS;
@@ -2344,13 +2493,27 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
   const rr = (a, b) => a + rand() * (b - a);
   const atk = { sinceEnd: 1e9, left: rr(...ATTACKS.firstAfter), planned: Math.round(rr(ATTACKS.perRun[0] - 0.49, ATTACKS.perRun[1] + 0.49)), done: 0, active: null, id: 0, rolled: 0 };
   const bridgeS = route.theme === "canyon" ? routeStartS + CANYON.river.bridgeAt : null;
-  function startAttack(riders = Math.round(rr(ATTACKS.riders[0] - 0.49, ATTACKS.riders[1] + 0.49))) {
-    const length = rr(...ATTACKS.length);
-    atk.active = { id: ++atk.id, riders, downs: 0, until: t + length + ATTACKS.warn[1] };
-    emit("attack", { id: atk.id, riders, length: Math.round(length) });
+  const boss = createBoss({
+    route,
+    rand,
+    enabled: !noHazards,
+    host: {
+      emit,
+      economy,
+      payee: (s) => payee(s),
+      isHuman: (s) => !aiRun[s],
+      onEnd: (beaten) => endAttack(beaten)
+    }
+  });
+  function startAttack(riders = Math.round(rr(ATTACKS.riders[0] - 0.49, ATTACKS.riders[1] + 0.49)), isBoss = false) {
+    const length = isBoss ? BOSS.length : rr(...ATTACKS.length);
+    atk.active = { id: ++atk.id, riders, downs: 0, until: t + length + ATTACKS.warn[1], boss: isBoss };
+    emit("attack", isBoss ? { id: atk.id, riders, length: Math.round(length), boss: 1 } : { id: atk.id, riders, length: Math.round(length) });
+    if (isBoss) boss.start();
   }
   function endAttack(beaten) {
     if (!atk.active) return;
+    if (boss.on) return boss.abort();
     emit("attackEnd", { id: atk.active.id, beaten, downs: atk.active.downs });
     atk.active = null;
     atk.sinceEnd = 0;
@@ -2362,14 +2525,17 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
       if (t >= atk.active.until) endAttack(false);
       return;
     }
-    if (atk.done >= atk.planned || tow.on || st.stopped || Math.abs(train.speed) < ATTACKS.minSpeed) return;
+    if (atk.done >= atk.planned && !boss.want(run.time) || tow.on || st.stopped || Math.abs(train.speed) < ATTACKS.minSpeed) return;
     if (hz.active || hz.quiet > 0) return;
     if (atk.rolled < ATTACKS.stationClear) return;
     if (Math.abs(st.s0 - cabS) < ATTACKS.stationClear) return;
     if (bridgeS !== null && Math.abs(train.s - bridgeS) < CANYON.bridge.half + CREW.attackExclude) return;
     if (nextSpan(feat, train.s) < FEATURES.avoid * 3) return;
     atk.left -= dt;
-    if (atk.left <= 0) startAttack();
+    if (atk.left <= 0) {
+      if (boss.want(run.time)) startAttack(BOSS.escorts[route.id] ?? 4, true);
+      else startAttack();
+    }
   }
   const shock = { left: 0 };
   const hzc = { toFeature: 1e9, running: false, tow: false, stopped: false, speed: 0, rolled: 0, toStation: 1e9, toBridge: 1e9, atkBusy: false, atkQuiet: 1e9, trainS: 0, aboard: 0 };
@@ -2485,6 +2651,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     attackTick(dt, cabS);
     hazardTick(dt, cabS);
     limits.update(dt, { trainS: train.s, speed: train.speed, running: true });
+    boss.update(dt);
     const speed = Math.abs(train.speed);
     if (!run.departed && speed > RUN.departMin) run.departed = true;
     if (tow.on || shock.left > 0) return;
@@ -2660,8 +2827,19 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
         lastDefence[seat] = t;
         economy.banditDown(payee(seat));
         emit("down", { seat });
-        if (a.downs >= a.riders) endAttack(true);
+        if (a.boss) boss.escortDown();
+        else if (a.downs >= a.riders) endAttack(true);
         return true;
+      }
+      case "bossHit": {
+        if (!atk.active?.boss || onGround[seat]) return false;
+        lastDefence[seat] = t;
+        return boss.hit(seat, m.part === "rider" ? "rider" : "horse", m.w === 2 ? 2 : 1);
+      }
+      case "bossFinish": {
+        if (!atk.active?.boss || onGround[seat] || typeof m.how !== "string") return false;
+        lastDefence[seat] = t;
+        return boss.finish(seat, m.how);
       }
       default:
         return false;
@@ -2736,6 +2914,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     v.attackId = a ? a.id : 0;
     v.attackRiders = a ? a.riders : 0;
     v.attackDowns = a ? a.downs : 0;
+    v.bossPhase = a?.boss && boss.on ? boss.state.phase : 0;
     const hk = hz.kind;
     v.hzKind = hk ? KINDS2.indexOf(hk) + 1 : 0;
     v.hzId = hz.id;
@@ -2835,8 +3014,10 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     isFallen: (seat) => fallenAt[seat] >= 0,
     // Dev/test only: an attack now.
     devAttack: (riders = 3) => startAttack(riders),
+    devBoss: () => startAttack(BOSS.escorts[route.id] ?? 4, true),
     devHazard: (kind) => hz.devStart(kind, hzc),
     features: feat,
+    boss,
     // The train's last car index (the engine is car 0): poses are bounded to it.
     maxCar: 3,
     // engine, tender, two coaches
@@ -3169,7 +3350,8 @@ function createAiBody(seat) {
     b.on = false;
     b.speed = 0;
   };
-  b.update = (dt, job, doing) => {
+  b.update = (dt, job, doing, ice = 0) => {
+    b.ice = ice;
     if (!b.on) return;
     const want = job ? ANCHOR[job] : IDLE[seat % 3];
     b.dest = want;
@@ -3189,7 +3371,7 @@ function createAiBody(seat) {
       const dy = q[2] - b.y;
       const dz = q[3] - b.z;
       const dist = Math.hypot(dx, dy, dz);
-      const sp = e[2] === 2 ? AI.body.ladder : AI.body.speed;
+      const sp = (e[2] === 2 ? AI.body.ladder : AI.body.speed) * (b.ice && q[2] > 3 ? HAZARDS.ice.ai : 1);
       const step = sp * budget;
       if (dist > 1e-4) {
         const flat = Math.hypot(dx, dz);
@@ -3241,6 +3423,7 @@ export {
   ACT,
   AI,
   AI_NODES,
+  BOSS,
   CREW,
   ECONOMY,
   FEATURES,
