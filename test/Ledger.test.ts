@@ -3,7 +3,7 @@ import assert from "assert";
 import { PAGE_ITEMS } from "../src/railway/catalog.js";
 import { applyOps, loadSave } from "../src/railway/store.js";
 import { __setRailwayForTest } from "../src/railway/store.js";
-import { LEDGER, contractsFor, createCrewSim, dailyFor, dayOf } from "../src/shared/crewSim.js";
+import { LEDGER, contractsFor, createAiBody, createCrewSim, dailyFor, dayOf } from "../src/shared/crewSim.js";
 
 // Phase 17a: the Outlaw Ledger, the daily poster and contracts. The save server owns the date, the book and every payment; a client
 // only claims kinds in its run's player line, and the claim is bounded by the run's own arrest count. The crew room counts arrests
@@ -181,5 +181,19 @@ describe("outlaw ledger in the crew room's rules", () => {
     assert.strictEqual(r.players[0].ledger, (1 << 4) | (1 << 5));
     assert.strictEqual(r.counts.bridges, 2);
     assert.strictEqual(r.counts.bridgesClean, 1);
+  });
+});
+
+describe("crew room AI on ice (Phase 17 carry-over)", () => {
+  it("the sim reports snow as ice and the AI body takes it (it slows on roofs); clear weather is not icy", () => {
+    const sim = createCrewSim({ routeId: 5, rand: () => 0.5 });
+    assert.strictEqual(sim.ice, sim.snapshot().hz.w === 3 ? 1 : 0, "ice is the snow weather");
+    const clear = createCrewSim({ routeId: 1, rand: () => 0.5 });
+    assert.strictEqual(clear.ice, 0, "Route 1 has no snow");
+    const body = createAiBody(0);
+    body.update(1 / 20, 0, 0, 1);
+    assert.strictEqual(body.ice, 1);
+    body.update(1 / 20, 0, 0, clear.ice);
+    assert.strictEqual(body.ice, 0);
   });
 });

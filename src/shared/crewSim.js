@@ -174,7 +174,8 @@ var THEMES = {
   hills: {
     // Silver Hills: rolling green-grey hills, pines, spoil heaps and headframes of old mines.
     relief: { amp: 20, scale: 120, clear: 34, rise: 90 },
-    ground: { low: "#7f8466", high: "#a39a74", rock: "#77736a", bed: "#7a6b58" },
+    ground: { low: "#62894a", high: "#a2a35e", rock: "#7a7468", bed: "#7a6b58", tint: "#8aa352" },
+    // Phase 17c: greener meadow with lighter patches (it read tan)
     sky: { zenith: "#4a82b8", horizon: "#d8c8a8", sunColor: "#fff0d4", hemiGround: "#8a7a5a", sunElevation: 50 },
     night: { horizon: "#2c3248" },
     kinds: { pine: 10, rock: 6, scrub: 14, spoil: 2, headframe: 1 },
@@ -186,7 +187,7 @@ var THEMES = {
   trestle: {
     // High Trestle Line: pine ridges and a gorge the line crosses on a 60 m trestle.
     relief: { amp: 16, scale: 150, clear: 30, rise: 80 },
-    ground: { low: "#6f7f5a", high: "#968f6a", rock: "#7d7468", bed: "#7a6b58" },
+    ground: { low: "#5f8048", high: "#98905e", rock: "#7d7468", bed: "#7a6b58", tint: "#7d9a50" },
     sky: { zenith: "#3f7cc0", horizon: "#c9d6d0", sunColor: "#fff4dc", hemiGround: "#6c7a58", sunElevation: 56 },
     night: { horizon: "#27304a" },
     kinds: { pine: 14, rock: 5, scrub: 12 },
@@ -200,7 +201,7 @@ var THEMES = {
   pass: {
     // Thunder Pass: high ridges, snow above the tree line, a cold sky.
     relief: { amp: 46, scale: 170, clear: 30, rise: 70 },
-    ground: { low: "#c9d2d8", high: "#f1f5f8", rock: "#6c7078", bed: "#8e8a86" },
+    ground: { low: "#c9d2d8", high: "#f1f5f8", rock: "#6c7078", bed: "#8e8a86", tint: "#a9b8c4" },
     sky: { zenith: "#5a7fa8", horizon: "#d6dde6", sunColor: "#fff6ea", hemiGround: "#9aa4b0", sunElevation: 38 },
     night: { horizon: "#2a3250" },
     kinds: { pine: 10, rock: 8, scrub: 6 },
@@ -211,7 +212,7 @@ var THEMES = {
   coast: {
     // Gold Coast Express: orchards and palms, then the sea on the right-hand side.
     relief: { amp: 8, scale: 150, clear: 30, rise: 80 },
-    ground: { low: "#8a9a52", high: "#c0b078", rock: "#9a9078", bed: "#8a7a60" },
+    ground: { low: "#86a64a", high: "#c8b878", rock: "#9a9078", bed: "#8a7a60", tint: "#6f9a3e" },
     sky: { zenith: "#2f86d0", horizon: "#f2d8a8", sunColor: "#fff0cc", hemiGround: "#a89868", sunElevation: 54 },
     night: { horizon: "#3a2c4e" },
     kinds: { palm: 8, rock: 4, scrub: 16, orchard: 5 },
@@ -1496,6 +1497,7 @@ function newView() {
     hzPlanted: false,
     hzDist: -1,
     wx: 0,
+    ice: 0,
     // Phase 16b: the bridge speed limit as a human reads it off the sign: metres to its start (1e9 = no sign in view), to its end, the limit (m/s)
     limDist: 1e9,
     limEnd: -1,
@@ -3098,6 +3100,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     }
     v.hzDist = hk === "dynamite" ? hz.bundle - train.s : hk === "herd" ? hz.herdAt - train.s : -1;
     v.wx = hk === "sand" ? 3 : hz.weather;
+    v.ice = hz.weather === 3 ? 1 : 0;
     let mask = 0;
     let humans = 0;
     for (let s = 0; s < seatsMax; s++) {
@@ -3188,6 +3191,10 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     devHazard: (kind) => hz.devStart(kind, hzc),
     features: feat,
     boss,
+    // Snow makes the roofs icy (Phase 17: the room's AI bodies slow on them too, like the solo AI's).
+    get ice() {
+      return hz.weather === 3 ? 1 : 0;
+    },
     // The train's last car index (the engine is car 0): poses are bounded to it.
     maxCar: 3,
     // engine, tender, two coaches

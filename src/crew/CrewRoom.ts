@@ -263,7 +263,7 @@ export class CrewRoom extends Room {
     for (let i = 0; i < 3; i++) {
       if (this.modes[i] === "human") continue;
       const b = this.ai.brain(i);
-      this.bodies[i].update(TICK, b.job, b.act);
+      this.bodies[i].update(TICK, b.job, b.act, this.sim.ice); // snow: the AI's roof walk slows like the solo AI's (Phase 17)
     }
   }
   // The AI's poses ride the same pose slots as a human's (10/s): written into the snapshot's raw bytes.
