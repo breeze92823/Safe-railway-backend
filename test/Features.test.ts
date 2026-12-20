@@ -1,6 +1,6 @@
 import assert from "assert";
 
-import { BOSS, FEATURES, HAZARDS, createCrewSim } from "../src/shared/crewSim.js";
+import { BOSS, FEATURES, HAZARDS, RIVAL, RUNMODS, createCrewSim } from "../src/shared/crewSim.js";
 import { ROUTES } from "../src/railway/catalog.js";
 import { botStep, newBot } from "./crewBot.js";
 
@@ -180,5 +180,59 @@ describe("Routes 3-6 and their features (Phase 16b)", () => {
       }
     }
     assert.ok(snow > 8 && snow < 35, `snow in ${snow} of 60`);
+  });
+
+  // --- Phase 16d: the rival train, the gold shipment, the damaged bridge ---
+  it("the run's modifiers are rolled from its serial: the same on every screen, damaged lowers the limit, gold doubles the attacks", () => {
+    let damaged = 0;
+    let gold = 0;
+    for (let serial = 1; serial <= 80; serial++) {
+      const a: any = createCrewSim({ routeId: 4, rand: mulberry(1), serial });
+      const b: any = createCrewSim({ routeId: 4, rand: mulberry(2), serial });
+      assert.strictEqual(a.features.damaged, b.features.damaged, "the same roll");
+      if (a.features.damaged) {
+        damaged++;
+        assert.strictEqual(a.features.limit.speed, RUNMODS.damaged.speed);
+      } else assert.ok(a.features.limit.speed > RUNMODS.damaged.speed);
+      const c: any = createCrewSim({ routeId: 5, rand: mulberry(3), serial });
+      const d: any = createCrewSim({ routeId: 5, rand: mulberry(3), serial: serial + 1000 * 0 });
+      assert.strictEqual(c.features.gold, d.features.gold);
+      if (c.features.gold) {
+        gold++;
+        assert.ok(c.attack.planned >= 2 && c.attack.planned <= RUNMODS.gold.attacksMax);
+      }
+      assert.strictEqual(createCrewSim({ routeId: 3, rand: mulberry(1), serial }).features.damaged, false, "no limit, no damage on Route 3");
+    }
+    assert.ok(damaged > 10 && damaged < 40, `damaged ${damaged}/80`);
+    assert.ok(gold > 8 && gold < 35, `gold ${gold}/80`);
+  });
+
+  it("the rival race is decided by the room: a win pays the bonus, a loss costs a bounded amount, one at a time, the run goes on", () => {
+    for (const [speed, won] of [[20, true], [2.5, false]] as const) {
+      const sim: any = createCrewSim({ routeId: 6, rand: mulberry(21), noHazards: false });
+      sim.setMode(0, "human");
+      sim.station.s0 = 1300; // a stop mark far enough ahead
+      sim.train.speed = speed;
+      sim.step(DT); // the sim's context (distance to the stop, the train's place) is filled each step
+      assert.ok(sim.devHazard("rival"));
+      assert.strictEqual(sim.devHazard("herd"), false, "one hazard at a time");
+      const cash0 = sim.economy.cash;
+      const ev: any[] = [];
+      for (let n = 0; n < 30 * 160; n++) {
+        sim.train.speed = speed;
+        sim.step(DT);
+        for (const e of sim.drainEvents()) ev.push(e);
+        if (ev.some((e) => e.k === "hazEnd" && e.kind === "rival")) break;
+      }
+      const start = ev.find((e) => e.k === "haz" && e.kind === "rival");
+      assert.ok(start && start.vr >= RIVAL.pace[0] && start.vr <= RIVAL.pace[1], "the pace is the same whatever the crew");
+      const raceEnd = ev.find((e) => e.k === "raceEnd");
+      assert.ok(raceEnd, "the race is decided");
+      assert.strictEqual(!!raceEnd.won, won);
+      if (won) assert.strictEqual(raceEnd.amount, RIVAL.win[6]);
+      else assert.ok(raceEnd.amount <= RIVAL.lose[6] && sim.economy.cash >= 0 && sim.economy.cash <= cash0);
+      assert.ok(ev.find((e) => e.k === "hazEnd" && e.kind === "rival" && e.how === (won ? "won" : "lost")));
+      assert.notStrictEqual(sim.run.state, "payout");
+    }
   });
 });

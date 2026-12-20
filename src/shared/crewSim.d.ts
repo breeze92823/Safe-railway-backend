@@ -25,5 +25,7 @@ export const WEAPONS: any;
 export const HAZARDS: any;
 export const FEATURES: any;
 export const BOSS: any;
+export const RIVAL: any;
+export const RUNMODS: any;
 export function createHazards(opts: any): any;
 export const HAZARD_KINDS: string[];

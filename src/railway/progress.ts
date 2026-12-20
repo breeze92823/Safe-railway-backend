@@ -52,7 +52,7 @@ export function summary(r: any): RunSummary | null {
   if (!r || typeof r !== "object") return null;
   const L = r.ledger ?? {};
   const ledger: Record<string, number> = {};
-  for (const k of ["fares", "bounties", "bandits", "wrongArrest", "robbed", "leftBehind", "tow", "coal", "water", "shed", "blast", "herd", "limit"]) ledger[k] = int(L[k]);
+  for (const k of ["fares", "bounties", "bandits", "wrongArrest", "robbed", "leftBehind", "tow", "coal", "water", "shed", "blast", "herd", "limit", "rival"]) ledger[k] = int(L[k]);
   const players = Array.isArray(r.players) ? r.players.slice(0, 4).map((q: any) => ({ id: int(q?.id, 0, 3), team: int(q?.team), personal: int(q?.personal), total: int(q?.total) })) : [];
   return {
     version: 1,

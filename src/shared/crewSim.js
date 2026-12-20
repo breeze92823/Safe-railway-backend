@@ -125,6 +125,31 @@ var BOSS = {
   names: ["The Cinder Kings", "The Black Hollow Gang", "The Ash Creek Riders", "The Widowmakers"],
   bosses: ["Big Jack Calloway", "Red Hannah Vane", "Tom Ironside", 'Silas "Hush" Boone']
 };
+var RUNMODS = {
+  damaged: { chance: { 4: 0.3, 6: 0.2 }, speed: 5.5 },
+  // m/s on the limited span
+  gold: { chance: { 5: 0.25, 6: 0.3 }, pay: { 5: 600, 6: 900 }, attacksX: 2, attacksMax: 6 }
+};
+var RIVAL = {
+  pace: [13.2, 14.8],
+  // m/s: its cruise speed, rolled per race
+  ramp: 4,
+  // s to reach it
+  gap: 40,
+  // m ahead of the train's front when it appears
+  line: 150,
+  // m before the stop mark
+  side: 7,
+  // m beside the line
+  win: { 5: 120, 6: 200 },
+  // $ for the crew
+  lose: { 5: 40, 6: 70 },
+  // $ from the cash box
+  maxStart: 1500,
+  // m to the stop mark: a longer race would drag on
+  endAfter: 7
+  // s after the line before it is gone
+};
 var FEATURES = {
   warn: 3,
   // s of warning bell before a portal (the player's speed decides the distance)
@@ -486,11 +511,11 @@ var HAZARDS = {
   // m/s: the train must be rolling
   caps: { 1: 1, 2: 3, 3: 3, 4: 3, 5: 4, 6: 4 },
   // hazards per run by route (each kind at most once)
-  chance: { 1: { herd: 0.5 }, 2: { uncoupler: 0.6, dynamite: 0.6, herd: 0.35, sand: 0.3 }, 3: { uncoupler: 0.6, dynamite: 0.6, herd: 0.3 }, 4: { uncoupler: 0.6, dynamite: 0.6, herd: 0.25 }, 5: { uncoupler: 0.6, dynamite: 0.6, herd: 0.2 }, 6: { uncoupler: 0.7, dynamite: 0.6, herd: 0.2, sand: 0.2 } },
+  chance: { 1: { herd: 0.5 }, 2: { uncoupler: 0.6, dynamite: 0.6, herd: 0.35, sand: 0.3 }, 3: { uncoupler: 0.6, dynamite: 0.6, herd: 0.3 }, 4: { uncoupler: 0.6, dynamite: 0.6, herd: 0.25 }, 5: { uncoupler: 0.6, dynamite: 0.6, herd: 0.2, rival: 0.3 }, 6: { uncoupler: 0.7, dynamite: 0.6, herd: 0.2, sand: 0.2, rival: 0.55 } },
   // per run
   weather: { 1: { night: 0.25 }, 2: { night: 0.2, rain: 0.25 }, 3: { night: 0.2, rain: 0.2 }, 4: { night: 0.2, rain: 0.25 }, 5: { night: 0.15, rain: 0.1, snow: 0.35 }, 6: { night: 0.2, rain: 0.25, snow: 0.1 } },
   // exclusive, rolled once per run (0 none, 1 night, 2 rain)
-  need: { uncoupler: 360, dynamite: 420, herd: 330, sand: 800 },
+  need: { uncoupler: 360, dynamite: 420, herd: 330, sand: 800, rival: 900 },
   // m of line to the next stop a hazard needs to start
   rain: { brake: 0.85 },
   // the brake bites 15% less (the warning distances allow for it)
@@ -889,9 +914,9 @@ var AI = {
   level: "steady",
   // 'rookie' | 'steady' | 'veteran' (dev override: ?aiLevel=)
   levels: {
-    rookie: { cruise: 11, stopErr: 5.5, shovelEvery: 3.2, clean: 0.35, doorMiss: 0.14, react: [1.6, 3], detect: 0.5, wrong: 0.4, inspect: [6, 10], aim: 0.16, shotGap: [0.8, 1.4], hammerMiss: 0.3, rescue: [2.6, 4.2], buyAt: 0.55, hzMiss: 0.3, hzWalk: [7, 11], brakeAt: 0.5, limOff: 1.1 },
-    steady: { cruise: 13.5, stopErr: 3.6, shovelEvery: 2.5, clean: 0.55, doorMiss: 0.07, react: [1, 2.2], detect: 0.72, wrong: 0.2, inspect: [4.5, 8], aim: 0.28, shotGap: [0.6, 1.1], hammerMiss: 0.18, rescue: [2.2, 3.6], buyAt: 0.8, hzMiss: 0.15, hzWalk: [5, 9], brakeAt: 0.7, limOff: 0.1 },
-    veteran: { cruise: 15, stopErr: 2.2, shovelEvery: 2.2, clean: 0.75, doorMiss: 0.03, react: [0.6, 1.4], detect: 0.88, wrong: 0.08, inspect: [3.5, 6], aim: 0.42, shotGap: [0.45, 0.85], hammerMiss: 0.08, rescue: [2, 3], buyAt: 0.9, hzMiss: 0.05, hzWalk: [4, 7], brakeAt: 0.9, limOff: -0.5 }
+    rookie: { cruise: 11, stopErr: 5.5, shovelEvery: 3.2, clean: 0.35, doorMiss: 0.14, react: [1.6, 3], detect: 0.5, wrong: 0.4, inspect: [6, 10], aim: 0.16, shotGap: [0.8, 1.4], hammerMiss: 0.3, rescue: [2.6, 4.2], buyAt: 0.55, hzMiss: 0.3, hzWalk: [7, 11], brakeAt: 0.5, limOff: 1.1, race: 1 },
+    steady: { cruise: 13.5, stopErr: 3.6, shovelEvery: 2.5, clean: 0.55, doorMiss: 0.07, react: [1, 2.2], detect: 0.72, wrong: 0.2, inspect: [4.5, 8], aim: 0.28, shotGap: [0.6, 1.1], hammerMiss: 0.18, rescue: [2.2, 3.6], buyAt: 0.8, hzMiss: 0.15, hzWalk: [5, 9], brakeAt: 0.7, limOff: 0.1, race: 1.12 },
+    veteran: { cruise: 15, stopErr: 2.2, shovelEvery: 2.2, clean: 0.75, doorMiss: 0.03, react: [0.6, 1.4], detect: 0.88, wrong: 0.08, inspect: [3.5, 6], aim: 0.42, shotGap: [0.45, 0.85], hammerMiss: 0.08, rescue: [2, 3], buyAt: 0.9, hzMiss: 0.05, hzWalk: [4, 7], brakeAt: 0.9, limOff: -0.5, race: 1.2 }
   },
   hitsPerDown: 2,
   // hits that drop one rider
@@ -1158,11 +1183,11 @@ function tenderShovels(route, upgraded) {
 
 // src/run/economy.js
 var clamp2 = (v, a, b) => Math.max(a, Math.min(b, v));
-var KINDS = ["fares", "bounties", "bandits", "wrongArrest", "robbed", "leftBehind", "tow", "coal", "water", "shed", "blast", "herd", "limit"];
+var KINDS = ["fares", "bounties", "bandits", "wrongArrest", "robbed", "leftBehind", "tow", "coal", "water", "shed", "blast", "herd", "limit", "rival"];
 function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.random, players = 1 } = {}) {
   const ledger = {};
   const tally = new Float64Array(Math.max(1, players));
-  const counts = { fares: 0, bounties: 0, bandits: 0, wrongArrest: 0, robbed: 0, leftBehind: 0, loans: 0, tows: 0, shed: 0, blast: 0, herd: 0, limit: 0 };
+  const counts = { fares: 0, bounties: 0, bandits: 0, wrongArrest: 0, robbed: 0, leftBehind: 0, loans: 0, tows: 0, shed: 0, blast: 0, herd: 0, limit: 0, rival: 0 };
   const s = { cash: 0, loan: 0, rep: 0, time: 0 };
   const listeners = [];
   let perShovel = route.coalPerLeg / route.shovelsPerLeg;
@@ -1594,7 +1619,7 @@ function createCrewAi({ gate, rand = Math.random, level = AI.level, seats = 3 } 
       M.whistle.on = false;
       send(b, M.whistle);
     }
-    const cruise = L.cruise;
+    const cruise = L.cruise * (v.hzKind === 5 ? L.race : 1);
     const plan = b.late ? 0.95 : AI.brakePlan;
     let target;
     if (b.leaving) target = cruise;
@@ -1904,7 +1929,11 @@ function settleAi(result, aiIds, returnShare = AI.pay.returnShare) {
 }
 
 // src/shared/hazards.js
-var KINDS2 = ["uncoupler", "dynamite", "herd", "sand"];
+var KINDS2 = ["uncoupler", "dynamite", "herd", "sand", "rival"];
+function rivalPos(r, t) {
+  const k = Math.min(t, RIVAL.ramp);
+  return r.s0 + r.v0 * t + (r.vr - r.v0) * (t - k + k * k / (2 * RIVAL.ramp));
+}
 function createHazards({ route, rand = Math.random, host, enabled = true }) {
   const rr = (a, b) => a + rand() * (b - a);
   const U = HAZARDS.uncoupler;
@@ -1959,6 +1988,7 @@ function createHazards({ route, rand = Math.random, host, enabled = true }) {
   }
   function canStart(kind, c) {
     if (c.speed < HAZARDS.speedMin || c.rolled < HAZARDS.minRolled || c.toStation < HAZARDS.need[kind] || c.toBridge < HAZARDS.need[kind] + HAZARDS.bridgeClear || (c.toFeature ?? 1e9) < FEATURES.avoid) return false;
+    if (kind === "rival" && c.toStation > RIVAL.maxStart) return false;
     if (kind === "uncoupler" && (shedDone || c.aboard < 1)) return false;
     return true;
   }
@@ -1990,6 +2020,18 @@ function createHazards({ route, rand = Math.random, host, enabled = true }) {
       inc.waitT = 0;
       d.at = Math.round(inc.at * 10) / 10;
       d.cows = inc.cows;
+    } else if (kind === "rival") {
+      inc.s0 = c.trainS + RIVAL.gap;
+      inc.v0 = Math.max(c.speed, 4);
+      inc.vr = rr(...RIVAL.pace);
+      inc.line = c.trainS + c.toStation - RIVAL.line;
+      inc.won = null;
+      inc.endT = 0;
+      d.s0 = Math.round(inc.s0 * 10) / 10;
+      d.v0 = Math.round(inc.v0 * 10) / 10;
+      d.vr = Math.round(inc.vr * 100) / 100;
+      d.line = Math.round(inc.line * 10) / 10;
+      d.side = rand() < 0.5 ? -1 : 1;
     } else {
       inc.len = rr(...HAZARDS.sand.len);
       d.len = Math.round(inc.len);
@@ -2053,6 +2095,23 @@ function createHazards({ route, rand = Math.random, host, enabled = true }) {
           if (inc.waitT >= Hd.wait) finish("waited");
         } else inc.waitT = 0;
         if (inc.t >= Hd.timeout) finish("over");
+        break;
+      }
+      case "rival": {
+        if (inc.won === null) {
+          const pos = rivalPos(inc, inc.t);
+          if (c.trainS >= inc.line) {
+            inc.won = true;
+            const amount = host.economy.saved(RIVAL.win[rid] ?? 0, 0);
+            host.emit("hazAct", { id: inc.id, k: "raceEnd", won: 1, amount });
+            inc.endT = inc.t + RIVAL.endAfter;
+          } else if (pos >= inc.line || inc.t > 150) {
+            inc.won = false;
+            const amount = host.economy.fine("rival", Math.min(RIVAL.lose[rid] ?? 0, Math.round(host.economy.cash * 0.2)));
+            host.emit("hazAct", { id: inc.id, k: "raceEnd", won: 0, amount });
+            inc.endT = inc.t + RIVAL.endAfter;
+          }
+        } else if (inc.t >= inc.endT) finish(inc.won ? "won" : "lost");
         break;
       }
       default:
@@ -2173,6 +2232,24 @@ function featuresFor(route, s0) {
   for (const t of out.tunnels) out.spans.push(t);
   if (out.limit) out.spans.push(out.limit);
   return out;
+}
+function applyRun(f, route, serial) {
+  let a = (serial | 0) * 2654435761 + route.id * 40503 >>> 0;
+  const next = () => {
+    a = a + 1831565813 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+  const r1 = next();
+  const r2 = next();
+  f.damaged = !!f.limit && r1 < (RUNMODS.damaged.chance[route.id] || 0);
+  f.gold = r2 < (RUNMODS.gold.chance[route.id] || 0);
+  if (f.limit) {
+    f.limit.base ??= f.limit.speed;
+    f.limit.speed = f.damaged ? RUNMODS.damaged.speed : f.limit.base;
+  }
+  return f;
 }
 function clearOf(f, s, margin = FEATURES.avoid) {
   for (let i = 0; i < f.spans.length; i++) {
@@ -2399,7 +2476,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
   let nameIndex = 0;
   const man = { index: -1, tiers: null, regular: null, helpers: 0, helperArrested: 0, arrested: 0, wrong: 0, robbed: 0 };
   const names = route.stations;
-  const feat = featuresFor(route, routeStartS + THEMES.start);
+  const feat = applyRun(featuresFor(route, routeStartS + THEMES.start), route, serial);
   function levelSpot(from) {
     for (let s = from; s < from + STATION.flatSearch; s += 6) {
       if (!clearOf(feat, s, FEATURES.avoid + 40)) continue;
@@ -2453,6 +2530,11 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
       ids.push(POOL);
       aiIds.push(POOL);
     }
+    if (feat.gold && !carShed) {
+      const pay = RUNMODS.gold.pay[route.id] ?? 0;
+      economy.saved(pay, 0);
+      emit("gold", { amount: pay });
+    }
     run.result = economy.result({ aboard: run.aboard, time: run.time, legs: R.legs, seatIds: ids.length ? ids : [0], weights: (ids.length ? ids : [0]).map((i) => (i === POOL ? poolWeight : R.legs - joinLeg[i]) / R.legs) });
     if (aiIds.length) settleAi(run.result, aiIds);
     run.result.at = Date.now();
@@ -2492,6 +2574,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
   }
   const rr = (a, b) => a + rand() * (b - a);
   const atk = { sinceEnd: 1e9, left: rr(...ATTACKS.firstAfter), planned: Math.round(rr(ATTACKS.perRun[0] - 0.49, ATTACKS.perRun[1] + 0.49)), done: 0, active: null, id: 0, rolled: 0 };
+  if (feat.gold) atk.planned = Math.min(RUNMODS.gold.attacksMax, atk.planned * RUNMODS.gold.attacksX);
   const bridgeS = route.theme === "canyon" ? routeStartS + CANYON.river.bridgeAt : null;
   const boss = createBoss({
     route,
@@ -2539,12 +2622,16 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
   }
   const shock = { left: 0 };
   const hzc = { toFeature: 1e9, running: false, tow: false, stopped: false, speed: 0, rolled: 0, toStation: 1e9, toBridge: 1e9, atkBusy: false, atkQuiet: 1e9, trainS: 0, aboard: 0 };
+  let carShed = false;
   const hz = createHazards({
     route,
     rand,
     enabled: HAZARDS.on && !noHazards,
     host: {
-      emit,
+      emit: (k, d) => {
+        if (k === "shed") carShed = true;
+        emit(k, d);
+      },
       economy,
       setAboard: (n) => {
         run.aboard = n;
@@ -3431,7 +3518,9 @@ export {
   KINDS2 as HAZARD_KINDS,
   JOB,
   POSE_MAX,
+  RIVAL,
   ROUTES,
+  RUNMODS,
   SHOP,
   UPGRADES,
   WEAPONS,
