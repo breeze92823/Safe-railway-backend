@@ -6,7 +6,7 @@ import { __setVerifierForTest } from "../src/boxity.js";
 import { Seats } from "../src/crew/seats.js";
 import { owns } from "../src/railway/progress.js";
 import { __setRailwayForTest, applyOps, loadSave } from "../src/railway/store.js";
-import { createCrewSim, decodePoseBytes, decodeSnap, encodeSnap, newSnap, readPose, writePose } from "../src/shared/crewSim.js";
+import { LEDGER, createCrewSim, decodePoseBytes, decodeSnap, encodeSnap, newSnap, readPose, writePose } from "../src/shared/crewSim.js";
 import { botStep, newBot } from "./crewBot.js";
 import { testServer } from "./server.js";
 
@@ -265,13 +265,19 @@ describe("crew seats", () => {
 describe("crew room", function () {
   this.timeout(30000);
   let colyseus: ColyseusTestServer<typeof appConfig>;
-  before(async () => (colyseus = await testServer()));
+  let contracts = 3;
+  before(async () => {
+    contracts = LEDGER.contracts;
+    LEDGER.contracts = 0; // wallet arithmetic here; the Ledger has its own tests
+    colyseus = await testServer();
+  });
   beforeEach(async () => {
     await colyseus.cleanup();
     __setRailwayForTest(null);
     __setVerifierForTest(async (t) => (/^tok-(\w[\w-]*)$/.test(t) ? { id: t.slice(4), username: t.slice(4), pfp: "" } : null));
   });
   after(() => {
+    LEDGER.contracts = contracts;
     __setRailwayForTest(undefined);
     __setVerifierForTest(null);
   });

@@ -21,7 +21,7 @@ export function railwayRoutes(app: Application) {
     const userId = await authenticate(req.headers.authorization);
     if (!userId) return res.status(401).json({ error: "auth" });
     try {
-      res.json({ progress: await loadSave(userId) });
+      res.json({ progress: await loadSave(userId), serverTime: Date.now() });
     } catch (err) {
       console.warn("[railway] load failed", err);
       res.status(503).json({ error: "load" });
@@ -37,7 +37,7 @@ export function railwayRoutes(app: Application) {
     // (`chip:` ids and the chip_* kinds are the room's too: one account never writes another's save.)
     if (ops.some((o) => (typeof o?.id === "string" && /^(run|chip):/.test(o.id)) || (typeof o?.kind === "string" && o.kind.startsWith("chip_")))) return res.status(400).json({ error: "reserved" });
     try {
-      res.json(await applyOps(userId, ops));
+      res.json({ ...(await applyOps(userId, ops)), serverTime: Date.now() });
     } catch (err) {
       console.warn("[railway] save failed", err);
       res.status(503).json({ error: "save" });

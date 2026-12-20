@@ -477,6 +477,26 @@ var PASSENGERS = {
   talk: { every: [5, 14], time: [1.1, 2.6], greet: 2.6, greetGap: 9 }
   // s: idle chatter now and then; full rigs greet a player who comes within greet m (then wait greetGap s)
 };
+var DISGUISE = {
+  kinds: ["beard", "hat", "dye", "patch", "specs", "gloves", "preacher", "doctor", "lady", "bandana", "cane"],
+  femaleKinds: ["dye", "patch", "specs", "gloves", "bandana", "cane"],
+  fakeBeard: ["#1a1614", "#2a1d14", "#5a3a22"],
+  // dark beards on fair, red or grey outlaws
+  dye: ["#1a1614", "#2a1d14", "#3a2616"],
+  // boot-black dye over grey or red
+  beardTilt: 0.085,
+  // rad: a fake beard sits crooked
+  beardShift: 0.012,
+  // m off centre
+  roots: 5,
+  // px of grey roots at the hairline (face cell of CHARACTER.atlas.cell)
+  limpSwitch: [4, 8],
+  // strides before a faked limp switches legs
+  ladyHeight: 1.1,
+  // a man in a dress stands this much taller
+  bootScale: 1.28
+  // heavy boots under a costume
+};
 var ATTACKS = {
   perRun: [1, 4],
   length: [45, 90],
@@ -731,7 +751,11 @@ var SHOP = {
     { id: "coat-indigo", tab: "cosmetics", slot: "coat", price: 200, name: "Indigo frock coat", desc: "Your sleeves on the gun hand", icon: "coat", color: "#2c2f63" },
     { id: "whistle-std", tab: "cosmetics", slot: "whistle", price: 0, name: "Standard whistle", desc: "Three pipes", icon: "whistle" },
     { id: "whistle-chime", tab: "cosmetics", slot: "whistle", price: 175, name: "Deep chime", desc: "Five low pipes", icon: "whistle" },
-    { id: "whistle-shriek", tab: "cosmetics", slot: "whistle", price: 175, name: "High shriek", desc: "A sharp two-note scream", icon: "whistle" }
+    { id: "whistle-shriek", tab: "cosmetics", slot: "whistle", price: 175, name: "High shriek", desc: "A sharp two-note scream", icon: "whistle" },
+    // Phase 17a: earned by completing an Outlaw Ledger page (LEDGER.pages), never for sale (price 0 + `page`: not a starting item either).
+    { id: "paint-gilt", tab: "cosmetics", slot: "paint", price: 0, page: 0, name: "Gold leaf", desc: "Ledger page 1: Faces and fakes", icon: "paint", color: "#b8921f" },
+    { id: "coat-marshal", tab: "cosmetics", slot: "coat", price: 0, page: 1, name: "Marshal's frock", desc: "Ledger page 2: Costumes", icon: "coat", color: "#2b2f3a" },
+    { id: "paint-outlaw", tab: "cosmetics", slot: "paint", price: 0, page: 2, name: "Outlaw black", desc: "Ledger page 3: The gang", icon: "paint", color: "#17161a" }
   ],
   // Later phases: shown greyed so there is a goal (never buyable here).
   later: [
@@ -765,6 +789,27 @@ var WEAPONS = {
   revolver: { rounds: 6, damage: 1, range: 120, interval: 0.12, zoom: 1.6, reloadTime: 1.25, kick: 46, sound: "gunshot" },
   rifle: { rounds: 5, damage: 2, range: 220, interval: 0.9, zoom: 2.4, reloadTime: 2.1, kick: 75, sound: "rifle", hip: [0.15, -0.2, -0.52], aim: [0, -0.125, -0.46], swap: 0.35 },
   keys: { cycle: "Digit1", rifle: "Digit3" }
+};
+var LEDGER = {
+  pages: [
+    { name: "Faces and fakes", bits: [0, 1, 2, 3, 4, 5], item: "paint-gilt", bonus: 100 },
+    // plain, beard, hat, dye, patch, specs
+    { name: "Costumes", bits: [6, 7, 8, 9, 10, 11], item: "coat-marshal", bonus: 150 },
+    // gloves, preacher, doctor, lady, bandana, cane
+    { name: "The gang", bits: [12, 13, 14], item: "paint-outlaw", bonus: 250 }
+    // accomplice, gang boss, the daily poster
+  ],
+  daily: {
+    pay: { 1: 150, 2: 200, 3: 260, 4: 340, 5: 440, 6: 600 },
+    // $ the server adds the first time the day's poster is arrested
+    names: ["Black Jack Hollis", "Lucky Mabel Crane", "Dutch Ezekiel Marsh", "Silent Rufus Vane", "Calamity Etta Wray", "Doc Virgil Shaw", "Mad Hattie Bloom", "Two-Gun Amos Teague"],
+    crime: "Train robbery, murder and worse",
+    tier: 99
+    // the top bounty tier of the route (clamped by economy.bounty and the room)
+  },
+  contracts: 3,
+  kindNames: ["No disguise", "Fake beard", "Hat on a bald head", "Dyed hair", "Eyepatch", "Spectacles", "Gloves", "Preacher", "Doctor", "Lady", "Bandana", "Cane", "Accomplice", "Gang boss", "Today's poster"],
+  hint: ["Waits in plain sight", "Check the eyebrows", "Ask for the hat", "Grey roots", "Wrong eye", "Scar under the frame", "A finger or a tattoo", "Heavy boots, gold tooth", "Heavy boots, gold tooth", "Too tall, gold tooth", "The voice gives it away", "The limp switches legs", "Arrive in twos", "Routes 5 and 6", "A new one each day"]
 };
 var PHYSICS = {
   gravity: -22,
@@ -1187,7 +1232,8 @@ var KINDS = ["fares", "bounties", "bandits", "wrongArrest", "robbed", "leftBehin
 function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.random, players = 1 } = {}) {
   const ledger = {};
   const tally = new Float64Array(Math.max(1, players));
-  const counts = { fares: 0, bounties: 0, bandits: 0, wrongArrest: 0, robbed: 0, leftBehind: 0, loans: 0, tows: 0, shed: 0, blast: 0, herd: 0, limit: 0, rival: 0 };
+  const counts = { fares: 0, bounties: 0, bandits: 0, wrongArrest: 0, robbed: 0, leftBehind: 0, loans: 0, tows: 0, shed: 0, blast: 0, herd: 0, limit: 0, rival: 0, bridges: 0, bridgesClean: 0, boss: 0 };
+  const marks = new Int32Array(Math.max(1, players));
   const s = { cash: 0, loan: 0, rep: 0, time: 0 };
   const listeners = [];
   let perShovel = route.coalPerLeg / route.shovelsPerLeg;
@@ -1195,6 +1241,7 @@ function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.ra
     for (const k of KINDS) ledger[k] = 0;
     for (const k in counts) counts[k] = 0;
     tally.fill(0);
+    marks.fill(0);
     s.cash = route.float;
     s.loan = 0;
     s.rep = cfg.reputation;
@@ -1234,6 +1281,7 @@ function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.ra
     ledger,
     counts,
     tally,
+    marks,
     state: s,
     get perShovel() {
       return perShovel;
@@ -1250,9 +1298,19 @@ function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.ra
       return s.rep;
     },
     fare: (n = 1) => (counts.fares += n, gain("fares", route.fare * n)),
+    // Phase 17a: a Ledger entry earned by `player` (bit of shared/daily.js KINDS).
+    mark(player, bit) {
+      if (player >= 0 && player < marks.length && bit >= 0 && bit < 15) marks[player] |= 1 << bit;
+    },
+    // Phase 17a: one crossing of the limited bridge ended (clean = no fine).
+    bridge(clean) {
+      counts.bridges++;
+      if (clean) counts.bridgesClean++;
+    },
     // Arrest bounty by poster tier (0 = lowest this route pays).
-    bounty(tier = 0, player = 0) {
+    bounty(tier = 0, player = 0, bit = -1) {
       counts.bounties++;
+      if (bit >= 0) this.mark(player, bit);
       const t = route.bountyTiers;
       return gain("bounties", t[clamp2(Math.round(tier), 0, t.length - 1)], player);
     },
@@ -1354,7 +1412,7 @@ function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.ra
         given += personalPart;
         const teamPart = last ? team - givenTeam : Math.round(team * (wts[i] / wsum));
         givenTeam += teamPart;
-        playersOut.push({ id: ids[i], points: Math.round(tally[ids[i]]), team: teamPart, personal: personalPart, total: teamPart + personalPart });
+        playersOut.push({ id: ids[i], points: Math.round(tally[ids[i]]), team: teamPart, personal: personalPart, total: teamPart + personalPart, ledger: marks[ids[i]] | 0 });
       }
       return {
         version: 1,
@@ -2301,6 +2359,7 @@ function createLimits({ features, host }) {
           st.inside = false;
           st.done = true;
           const amount = st.over > 0.05 ? host.economy.fine("limit", Math.min(FEATURES.limit.cap, Math.round(st.over * FEATURES.limit.perSec))) : 0;
+          host.economy.bridge?.(!amount);
           host.emit("limit", { id: st.id, over: Math.round(st.over * 10) / 10, amount, speed: lim.speed });
         }
       }
@@ -2344,6 +2403,8 @@ function createBoss({ route, rand = Math.random, host, enabled = true }) {
     if (how === "down") {
       amount = BOSS.bounty[rid] ?? 0;
       host.economy.saved(amount, host.payee(seat));
+      host.economy.counts.boss++;
+      host.economy.mark?.(host.payee(seat), 13);
     } else {
       amount = host.economy.fine("robbed", Math.min(BOSS.robCap, Math.round(host.economy.cash * rr(...BOSS.robShare))));
     }
@@ -2474,7 +2535,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
   let movedSince = false;
   let stillFor = 0;
   let nameIndex = 0;
-  const man = { index: -1, tiers: null, regular: null, helpers: 0, helperArrested: 0, arrested: 0, wrong: 0, robbed: 0 };
+  const man = { index: -1, tiers: null, regular: null, bits: null, helpers: 0, helperArrested: 0, arrested: 0, wrong: 0, robbed: 0 };
   const names = route.stations;
   const feat = applyRun(featuresFor(route, routeStartS + THEMES.start), route, serial);
   function levelSpot(from) {
@@ -2496,7 +2557,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
       nameIndex++;
     }
     st.stopped = st.arrived = false;
-    if (!keep) Object.assign(man, { index: st.index, tiers: null, helpers: 0, helperArrested: 0, arrested: 0, wrong: 0, robbed: 0 });
+    if (!keep) Object.assign(man, { index: st.index, tiers: null, bits: null, helpers: 0, helperArrested: 0, arrested: 0, wrong: 0, robbed: 0 });
   }
   place(startS === TRAIN.startS ? startS + STATION.first : startS - TRAIN.cab.z + STATION.first);
   const run = { state: "running", serial, legsDone: 0, time: 0, departed: false, stall: 0, aboard: PG.startSeated, arriveT: 0, result: null };
@@ -2873,6 +2934,17 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
         man.tiers = tiers;
         man.helpers = helpers;
         man.regular = regular;
+        let poster = 0;
+        man.bits = [];
+        if (Array.isArray(m.kinds)) {
+          for (let i = 0; i < m.kinds.length && i < tiers.length; i++) {
+            const b = typeof m.kinds[i] === "number" ? Math.floor(m.kinds[i]) : -1;
+            if (b === 14 && !poster) {
+              poster++;
+              man.bits.push(14);
+            } else if (b >= 0 && b <= 11) man.bits.push(b);
+          }
+        }
         return true;
       }
       case "arrest": {
@@ -2891,7 +2963,18 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
             tier = man.regular[man.arrested - man.helperArrested];
             man.arrested++;
           }
-          const amount = economy.bounty(tier, payee(seat));
+          let bit = -1;
+          if (m.helper === true) bit = 12;
+          else if (man.bits) {
+            const k = typeof m.kind === "number" ? Math.floor(m.kind) : -1;
+            const at = k >= 0 ? man.bits.indexOf(k) : -1;
+            if (at >= 0) {
+              man.bits.splice(at, 1);
+              bit = k;
+              if (k === 14) tier = route.bountyTiers.length - 1;
+            }
+          }
+          const amount = economy.bounty(tier, payee(seat), bit);
           emit("bounty", { seat, amount });
           return true;
         }
@@ -3506,10 +3589,135 @@ function createAiBody(seat) {
   return b;
 }
 var AI_NODES = NODES;
+
+// src/shared/daily.js
+var DAY_MS = 864e5;
+var dayOf = (ms) => Math.floor(ms / DAY_MS);
+var KINDS3 = ["plain", "beard", "hat", "dye", "patch", "specs", "gloves", "preacher", "doctor", "lady", "bandana", "cane", "accomplice", "boss", "poster"];
+var KIND_BIT = Object.fromEntries(KINDS3.map((k, i) => [k, i]));
+var ALL_MASK = (1 << KINDS3.length) - 1;
+var BIT_ACCOMPLICE = 12;
+var BIT_BOSS = 13;
+var BIT_POSTER = 14;
+var pageMask = (p) => p.bits.reduce((a, b) => a | 1 << b, 0);
+var PAGE_MASKS = LEDGER.pages.map(pageMask);
+var pagesDone = (seen) => PAGE_MASKS.map((m, i) => (seen & m) === m ? i : -1).filter((i) => i >= 0);
+function rngOf(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = a + 1831565813 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+var mix = (day, salt) => Math.imul((day | 0) + 2654435761 * salt, 2654435761) >>> 0;
+function dailyFor(day, legs = 3) {
+  const r = rngOf(mix(day, 1));
+  const kinds = DISGUISE.kinds;
+  const kind = kinds[Math.floor(r() * kinds.length)];
+  const stop = Math.floor(r() * Math.max(1, legs - 1));
+  const name = Math.floor(r() * LEDGER.daily.names.length);
+  return { day, kind, stop, seed: Math.floor(r() * 1e9) + 1, name };
+}
+var CONTRACTS = [
+  { id: "arrest", text: (n) => `Arrest ${n} outlaws with no wrongful arrests`, n: () => 3, pay: 90, gain: (s) => s.wrong === 0 ? s.arrests : 0 },
+  { id: "bandits", text: (n) => `Drop ${n} bandits`, n: () => 6, pay: 80, gain: (s) => s.bandits },
+  { id: "aboard", text: (n) => `Carry ${n} passengers to the end of the line`, n: () => 14, pay: 80, gain: (s) => s.aboard },
+  { id: "clean", text: (n) => `Finish ${n} runs with no tow and nobody robbed`, n: () => 2, pay: 100, gain: (s) => s.tows === 0 && s.robbed === 0 ? 1 : 0 },
+  { id: "earn", text: (n) => `Bring home $${n.toLocaleString("en-US")} in the crew payout`, n: (top) => [300, 500, 800, 1500, 2500, 4e3][top - 1] ?? 300, pay: 100, gain: (s) => s.net },
+  { id: "bridge", text: (n) => `Cross ${n} bridges under the speed limit`, n: () => 2, pay: 120, gain: (s) => s.bridgesClean, from: 3 }
+];
+var payScale = (top) => 1 + 0.6 * (Math.max(1, Math.min(6, top)) - 1);
+function contractsFor(day, top = 1) {
+  const pool = CONTRACTS.filter((c) => !c.from || top >= c.from);
+  const r = rngOf(mix(day, 2));
+  const out = [];
+  while (out.length < LEDGER.contracts && pool.length) {
+    const c = pool.splice(Math.floor(r() * pool.length), 1)[0];
+    out.push({ i: CONTRACTS.indexOf(c), id: c.id, n: c.n(top), text: c.text(c.n(top)), pay: Math.round(c.pay * payScale(top) / 5) * 5 });
+  }
+  return out;
+}
+function runGains(list, s) {
+  return list.map((c) => Math.max(0, Math.min(c.n, Math.floor(CONTRACTS[c.i].gain(s) || 0))));
+}
+function statsOf(run, player = 0) {
+  const st = run.stats ?? {};
+  const q = run.players?.find((x) => x.id === player);
+  return { arrests: st.arrests | 0, wrong: st.wrong | 0, bandits: st.bandits | 0, robbed: st.robbed | 0, bridgesClean: st.bridgesClean | 0, aboard: run.aboard | 0, tows: run.tows | 0, net: q ? q.total : 0 };
+}
+var freshLedger = () => ({ seen: 0, claimed: 0, dailyDay: -1, day: -1, top: 1, prog: [0, 0, 0], paid: 0 });
+function cleanLedger(l) {
+  const i = (v, lo, hi) => Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : lo;
+  return {
+    seen: i(l?.seen, 0, ALL_MASK),
+    claimed: i(l?.claimed, 0, (1 << LEDGER.pages.length) - 1),
+    dailyDay: i(l?.dailyDay ?? -1, -1, 1e7),
+    day: i(l?.day ?? -1, -1, 1e7),
+    top: i(l?.top ?? 1, 1, 6),
+    prog: [0, 1, 2].map((k) => i(Array.isArray(l?.prog) ? l.prog[k] : 0, 0, 1e6)),
+    paid: i(l?.paid, 0, 7)
+  };
+}
+function applyLedger(led, claim, run, player, top, day) {
+  const out = { kinds: [], pages: [], daily: 0, contracts: [], money: 0 };
+  if (led.day !== day) {
+    led.day = day;
+    led.top = Math.max(1, Math.min(6, top | 0));
+    led.prog = [0, 0, 0];
+    led.paid = 0;
+  }
+  const arrests = run.stats?.arrests | 0;
+  const boss = run.stats?.boss | 0;
+  let allow = arrests + boss;
+  const route = run.route | 0;
+  let m = (claim | 0) & ALL_MASK;
+  if (route < 3) m &= ~(1 << BIT_ACCOMPLICE);
+  if (route < 5) m &= ~(1 << BIT_BOSS);
+  if (!boss) m &= ~(1 << BIT_BOSS);
+  if (m & 1 << BIT_POSTER && led.dailyDay === day) m &= ~(1 << BIT_POSTER);
+  for (let b = 0; b < KINDS3.length && allow > 0; b++) {
+    if (!(m & 1 << b)) continue;
+    const isNew = !(led.seen & 1 << b);
+    if (b === BIT_POSTER) {
+      led.dailyDay = day;
+      out.daily = LEDGER.daily.pay[route] ?? LEDGER.daily.pay[1];
+      out.money += out.daily;
+    } else if (!isNew) continue;
+    allow--;
+    if (isNew) {
+      led.seen |= 1 << b;
+      out.kinds.push(b);
+    }
+  }
+  for (const pg of pagesDone(led.seen)) {
+    if (led.claimed & 1 << pg) continue;
+    led.claimed |= 1 << pg;
+    out.pages.push(pg);
+    out.money += LEDGER.pages[pg].bonus;
+  }
+  const list = contractsFor(day, led.top);
+  const gains = runGains(list, statsOf(run, player));
+  for (let k = 0; k < list.length; k++) {
+    const c = list[k];
+    const before = led.prog[k];
+    led.prog[k] = Math.min(c.n, before + gains[k]);
+    let paidNow = 0;
+    if (led.prog[k] >= c.n && !(led.paid & 1 << k)) {
+      led.paid |= 1 << k;
+      paidNow = c.pay;
+      out.money += c.pay;
+    }
+    out.contracts.push({ i: c.i, have: led.prog[k], n: c.n, pay: c.pay, done: !!(led.paid & 1 << k), paidNow });
+  }
+  return out;
+}
 export {
   ACT,
   AI,
   AI_NODES,
+  ALL_MASK,
   BOSS,
   CREW,
   ECONOMY,
@@ -3517,6 +3725,8 @@ export {
   HAZARDS,
   KINDS2 as HAZARD_KINDS,
   JOB,
+  LEDGER,
+  KINDS3 as LEDGER_KINDS,
   POSE_MAX,
   RIVAL,
   ROUTES,
@@ -3524,19 +3734,27 @@ export {
   SHOP,
   UPGRADES,
   WEAPONS,
+  applyLedger,
+  cleanLedger,
+  contractsFor,
   createAiBody,
   createCrewAi,
   createCrewSim,
   createHazards,
+  dailyFor,
+  dayOf,
   decodePoseBytes,
   decodeSnap,
   encodeSnap,
+  freshLedger,
   newSnap,
   newView,
+  pagesDone,
   poseSize,
   readPose,
   routeById,
   settleAi,
+  statsOf,
   tenderShovels,
   writePose
 };

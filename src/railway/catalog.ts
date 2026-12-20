@@ -8,6 +8,7 @@ export interface Item {
   price: number;
   slot: "gun" | "paint" | "coat" | "whistle" | null; // null = passive upgrade
   train?: boolean; // owned by the train (co-op can split it later)
+  page?: number; // Phase 17a: earned by finishing this Outlaw Ledger page, never bought
 }
 
 export const ITEMS: Item[] = [
@@ -27,9 +28,17 @@ export const ITEMS: Item[] = [
   { id: "whistle-std", price: 0, slot: "whistle" },
   { id: "whistle-chime", price: 175, slot: "whistle" },
   { id: "whistle-shriek", price: 175, slot: "whistle" },
+  // Ledger rewards (client SHOP.items with `page`): price 0 but not free, not buyable.
+  { id: "paint-gilt", price: 0, slot: "paint", page: 0 },
+  { id: "coat-marshal", price: 0, slot: "coat", page: 1 },
+  { id: "paint-outlaw", price: 0, slot: "paint", page: 2 },
 ];
 export const ITEM = new Map(ITEMS.map((i) => [i.id, i]));
-export const FREE = ITEMS.filter((i) => i.price === 0).map((i) => i.id);
+export const FREE = ITEMS.filter((i) => i.price === 0 && i.page === undefined).map((i) => i.id);
+// A page's cosmetic (client LEDGER.pages[i].item). The money and the pages themselves come from the shared rules (shared/daily.js).
+export const PAGE_ITEMS = ["paint-gilt", "coat-marshal", "paint-outlaw"];
+// A guest save joining an account brings at most this many Ledger kinds (never a whole page: guest saves cannot be checked).
+export const GUEST_LEDGER_MAX = 5;
 export const DEFAULTS = { gun: "revolver", paint: "paint-red", coat: "coat-rust", whistle: "whistle-std" } as const;
 export const SLOTS = Object.keys(DEFAULTS) as (keyof typeof DEFAULTS)[];
 
@@ -72,7 +81,7 @@ export const GUEST_MIGRATE_MAX = 5000;
 // paid once inside a `payout` op that carries `tutorial: true`; `mask` bounds the saved lesson bits.
 export const ONBOARD = { tip: 100, mask: 63 };
 
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 export const HISTORY = 10;
 export const APPLIED_MAX = 64;
 export const OPS_PER_CALL = 32;
