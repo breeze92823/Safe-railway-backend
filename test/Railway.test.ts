@@ -221,6 +221,16 @@ describe("railway saves", () => {
     assert.strictEqual(clean({ version: 3, onboarding: { taught: 99999 } }).onboarding.taught, 63);
   });
 
+  it("remembers that the hub guide was finished or skipped, one way only", async () => {
+    let r = await ops("guide1", [{ id: id(), kind: "payout-nope" }]);
+    assert.strictEqual(r.data.progress.hubGuide, false);
+    r = await ops("guide1", [{ id: id(), kind: "hubguide" }]);
+    assert.strictEqual(r.data.progress.hubGuide, true);
+    r = await ops("guide1", [{ id: id(), kind: "hubguide" }, { id: id(), kind: "onboard", taught: 0 }]);
+    assert.strictEqual(r.data.results[0].reason, "same");
+    assert.strictEqual(r.data.progress.hubGuide, true, "it never goes back");
+  });
+
   it("pays Old Gus's tip once, only with the tutorial flag, and a forged reset or second claim does nothing", async () => {
     let r = await ops("gus1", [{ id: id(), kind: "onboard", taught: 3 }]);
     assert.strictEqual(r.data.progress.onboarding.taught, 3);

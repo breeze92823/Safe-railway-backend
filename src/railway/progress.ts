@@ -35,6 +35,7 @@ export interface Progress {
   train: Record<string, { paid: Record<string, number> }>;
   routes: { unlocked: number[]; best: Record<string, number>; selected: number };
   onboarding: { taught: number; done: boolean; rewarded: boolean };
+  hubGuide: boolean; // the hub's on-screen "how to play" card was finished or skipped: never shown again
   ledger: ReturnType<typeof freshLedger>;
   rep: number;
   runs: number;
@@ -48,7 +49,7 @@ const int = (v: unknown, lo = 0, hi = 1e12) => (typeof v === "number" && Number.
 const str = (v: unknown, max = 64) => (typeof v === "string" ? v.slice(0, max) : "");
 
 export function fresh(): Progress {
-  return { version: SAVE_VERSION, wallet: 0, owned: FREE.slice(), equipped: { ...DEFAULTS }, train: {}, routes: { unlocked: [1], best: {}, selected: 1 }, onboarding: { taught: 0, done: false, rewarded: false }, ledger: freshLedger(), rep: 0, runs: 0, bestPayout: 0, history: [], applied: [], migrated: [] };
+  return { version: SAVE_VERSION, wallet: 0, owned: FREE.slice(), equipped: { ...DEFAULTS }, train: {}, routes: { unlocked: [1], best: {}, selected: 1 }, onboarding: { taught: 0, done: false, rewarded: false }, hubGuide: false, ledger: freshLedger(), rep: 0, runs: 0, bestPayout: 0, history: [], applied: [], migrated: [] };
 }
 
 export function summary(r: any): RunSummary | null {
@@ -157,6 +158,7 @@ export function clean(raw: any): Progress {
   }
   out.routes = cleanRoutes(p.routes);
   out.onboarding = cleanOnboarding(p.onboarding);
+  out.hubGuide = p.hubGuide === true;
   out.rep = int(p.rep ?? 0, -1e6, 1e6);
   out.runs = int(p.runs);
   out.bestPayout = int(p.bestPayout);
@@ -259,6 +261,12 @@ export function applyOp(p: Progress, op: any, clock: Clock, who = "me"): Result 
     case "skip": {
       if (p.onboarding.done) return { id, ok: true, reason: "same", delta: 0 };
       p.onboarding = { taught: p.onboarding.taught, done: true, rewarded: true }; // the tip is forfeited
+      return done({ id, ok: true, delta: 0 });
+    }
+    case "hubguide": {
+      // The hub's how-to card was completed or skipped: a one-way flag, nothing is given for it.
+      if (p.hubGuide) return { id, ok: true, reason: "same", delta: 0 };
+      p.hubGuide = true;
       return done({ id, ok: true, delta: 0 });
     }
     case "buy": {
