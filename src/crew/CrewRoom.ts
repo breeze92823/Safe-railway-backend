@@ -37,6 +37,9 @@ type SeatState = "on" | "held" | "off";
 
 export class CrewRoom extends Room {
   maxClients = 3;
+  // The hub makes this room before anyone has loaded the run page (page + SDK + sign-in): Colyseus would dispose a room nobody joined
+  // within 15 s, and the crew would meet "could not join". Hold it open longer for the first arrivals.
+  seatReservationTimeout = 90;
   seats = new Seats();
   // sessionId -> command bucket
   private bucket = new Map<string, { tokens: number; at: number }>();

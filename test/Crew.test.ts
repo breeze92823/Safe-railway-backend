@@ -103,6 +103,20 @@ describe("crew sim (shared rules)", () => {
     assert.strictEqual(sim.manifest.wrong, 3, "wrong arrests are capped per stop");
   });
 
+  it("the first seat to decide a passenger wins; nobody can reverse it", () => {
+    const sim = createCrewSim({ routeId: 1, rand: () => 0.5 });
+    [0, 1].forEach((i) => sim.seat(i));
+    assert.strictEqual(sim.command(0, { c: "decide", id: 3, how: "board" }), false, "no crowd reported yet");
+    sim.command(0, { c: "manifest", tiers: [0] });
+    sim.station.stopped = true;
+    assert.strictEqual(sim.command(1, { c: "decide", id: 3, how: "refuse" }), true, "seat 1 got there first");
+    assert.strictEqual(sim.command(0, { c: "decide", id: 3, how: "board" }), false, "too late to reverse it");
+    assert.strictEqual(sim.command(1, { c: "decide", id: 3, how: "board" }), false, "even by the same seat");
+    assert.strictEqual(sim.command(0, { c: "decide", id: 4, how: "arrest" }), true, "another passenger is free");
+    assert.strictEqual(sim.command(0, { c: "decide", id: 5, how: "bogus" }), false);
+    assert.strictEqual(sim.command(0, { c: "decide", id: 99, how: "board" }), false);
+  });
+
   it("a bandit drop counts only inside an attack the room started, and never more than it had riders", () => {
     const sim = createCrewSim({ routeId: 1, rand: () => 0.5 });
     sim.seat(0);

@@ -2071,7 +2071,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
   let movedSince = false;
   let stillFor = 0;
   let nameIndex = 0;
-  const man = { index: -1, tiers: null, regular: null, bits: null, helpers: 0, helperArrested: 0, arrested: 0, wrong: 0, robbed: 0 };
+  const man = { index: -1, tiers: null, regular: null, bits: null, helpers: 0, helperArrested: 0, arrested: 0, wrong: 0, robbed: 0, decided: /* @__PURE__ */ new Set() };
   const names = route.stations;
   const feat = applyRun(featuresFor(route, routeStartS + THEMES.start), route, serial);
   function levelSpot(from) {
@@ -2093,7 +2093,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
       nameIndex++;
     }
     st.stopped = st.arrived = false;
-    if (!keep) Object.assign(man, { index: st.index, tiers: null, bits: null, helpers: 0, helperArrested: 0, arrested: 0, wrong: 0, robbed: 0 });
+    if (!keep) Object.assign(man, { index: st.index, tiers: null, bits: null, helpers: 0, helperArrested: 0, arrested: 0, wrong: 0, robbed: 0, decided: /* @__PURE__ */ new Set() });
   }
   place(startS === TRAIN.startS ? startS + STATION.first : startS - TRAIN.cab.z + STATION.first);
   const run = { state: "running", serial, legsDone: 0, time: 0, departed: false, stall: 0, aboard: PG.startSeated, arriveT: 0, result: null };
@@ -2478,6 +2478,15 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
             } else if (b >= 0 && b <= 11) man.bits.push(b);
           }
         }
+        return true;
+      }
+      case "decide": {
+        if (!st.stopped || !man.tiers || run.state !== "running") return false;
+        const id = typeof m.id === "number" && m.id >= 0 && m.id < 64 ? Math.floor(m.id) : -1;
+        if (id < 0 || m.how !== "board" && m.how !== "refuse" && m.how !== "arrest") return false;
+        if (man.decided.has(id)) return false;
+        man.decided.add(id);
+        emit("decision", { seat, id, how: m.how });
         return true;
       }
       case "arrest": {
