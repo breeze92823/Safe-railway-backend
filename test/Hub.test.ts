@@ -133,7 +133,7 @@ describe("hub room", function () {
     assert.ok(!c.got.go, "the stranger stays in the hub");
   });
 
-  it("a solo slot hands over to the solo game; a player in the lesson cannot make a crew", async () => {
+  it("a solo slot hands over to the solo game; a player in the lesson can now make a crew", async () => {
     await finishLesson("dee");
     const room: any = await colyseus.createRoom("hub", {});
     const d = await join(room, "dee");
@@ -146,7 +146,7 @@ describe("hub room", function () {
     await sleep(400);
     e.c.send("choose", { slot: 3, size: 2, route: 1 });
     await sleep(300);
-    assert.ok(e.got.no.some((n: any) => n.why === "lesson"));
+    assert.ok(!e.got.no.some((n: any) => n.why === "lesson"));
     const t0 = Date.now();
     while (!d.got.go && Date.now() - t0 < 12000) await sleep(100);
     assert.strictEqual(d.got.go.mode, "solo");

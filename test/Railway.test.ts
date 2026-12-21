@@ -221,6 +221,24 @@ describe("railway saves", () => {
     assert.strictEqual(clean({ version: 3, onboarding: { taught: 99999 } }).onboarding.taught, 63);
   });
 
+  it("keeps the later lessons apart from the first payout: op `lesson` adds bits, a payout keeps them, veterans have them all", async () => {
+    let r = await ops("lesson1", [{ id: id(), kind: "payout", run: run(300), player: 0, tutorial: true }]);
+    assert.strictEqual(r.data.progress.onboarding.lessons, 0, "the first payout does not mark the later lessons");
+    r = await ops("lesson1", [{ id: id(), kind: "lesson", bit: 1 }]);
+    assert.strictEqual(r.data.progress.onboarding.lessons, 1);
+    r = await ops("lesson1", [{ id: id(), kind: "lesson", bit: 1 }, { id: id(), kind: "lesson", bit: 0 }, { id: id(), kind: "lesson", bit: 99999 }]);
+    assert.strictEqual(r.data.results[0].reason, "same");
+    assert.strictEqual(r.data.results[1].reason, "same", "zero changes nothing");
+    assert.strictEqual(r.data.progress.onboarding.lessons, 255, "bits bounded by the mask");
+    r = await ops("lesson1", [{ id: id(), kind: "payout", run: run(300), player: 0 }]);
+    assert.strictEqual(r.data.progress.onboarding.lessons, 255, "a payout never lowers a lesson");
+    assert.strictEqual(r.data.progress.wallet, 600 + ONBOARD.tip, "lessons give nothing");
+    assert.strictEqual(clean({ version: 5, runs: 3, onboarding: { done: true, rewarded: true, taught: 63 } }).onboarding.lessons, ONBOARD.lessonsMask, "a veteran save (2+ runs) has every lesson");
+    assert.strictEqual(clean({ version: 5, runs: 1, onboarding: { done: true, rewarded: true, taught: 63 } }).onboarding.lessons, 0, "one run in: the lessons still come");
+    assert.strictEqual(clean({ version: 5, runs: 9, onboarding: { done: true, rewarded: true, taught: 63, lessons: 1 } }).onboarding.lessons, 1, "a recorded value is kept");
+    assert.strictEqual(clean({ version: 2, runs: 1, wallet: 0 }).onboarding.lessons, ONBOARD.lessonsMask, "an old save that played is past the lessons");
+  });
+
   it("remembers that the hub guide was finished or skipped, one way only", async () => {
     let r = await ops("guide1", [{ id: id(), kind: "payout-nope" }]);
     assert.strictEqual(r.data.progress.hubGuide, false);

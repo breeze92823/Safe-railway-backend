@@ -97,11 +97,12 @@ export class HubRoom extends Room {
     },
     emote: (client: Client, msg: any) => {
       const p = this.who.get(client.sessionId);
-      const e = Math.floor(Number(msg?.e));
+      // A Boxity emote catalogue id (opaque), or "" = stop.
+      const id = typeof msg?.id === "string" && /^[a-zA-Z0-9]{1,32}$/.test(msg.id) ? msg.id : "";
       const now = Date.now();
-      if (!p || !(e >= 0 && e < 4) || now - p.emoteAt < 800) return;
+      if (!p || now - p.emoteAt < 250) return;
       p.emoteAt = now;
-      this.broadcast("em", [p.idx, e]);
+      this.broadcast("em", [p.idx, id]);
     },
     // The leader of a slot picks its crew size (1-3) and route.
     choose: async (client: Client, msg: any): Promise<void> => {
@@ -112,10 +113,6 @@ export class HubRoom extends Room {
       let route = Math.floor(Number(msg?.route)) || 1;
       const s = this.board.slots[slot];
       if (!s || s.state !== "choosing" || s.leader !== client.sessionId) return;
-      if (size > 1 && !p.account) {
-        client.send("no", { why: "guest" });
-        return;
-      }
       if (size > 1 && p.lesson) {
         client.send("no", { why: "lesson" });
         return;
@@ -163,10 +160,7 @@ export class HubRoom extends Room {
     const jitter = () => (Math.random() - 0.5) * 6;
     const p: Who = { idx, account: auth.account, name: auth.name, avatar: "", x: sp.x + jitter(), z: sp.z + jitter(), yaw: sp.yaw, speed: 0, flags: 1, at: now, tokens: 30, tokAt: now, emoteAt: 0, onSince: 0, platform: -1, offSince: 0, blocked: -1, lesson: false };
     this.who.set(client.sessionId, p);
-    if (auth.account) {
-      const save = await loadSave(auth.account).catch((): null => null);
-      p.lesson = !!save && !save.onboarding.done;
-    }
+    // Old Gus's lesson no longer locks Duo/Trio: anyone signed in may lead or join a crew (p.lesson stays false).
     client.send("welcome", { idx, layout: HUB_LAYOUT, hub: { ...HUB }, guest: !auth.account, lesson: p.lesson, x: p.x, z: p.z });
     this.sendRoster();
     this.sendSlots(true);
@@ -182,7 +176,8 @@ export class HubRoom extends Room {
     this.sendSlots(true);
   }
 
-  onCreate() {
+  onCreate(options?: { private?: boolean }) {
+    if (options?.private === true) this.setPrivate(true); // CrazyGames Play with friends: only invited friends find it
     this.setSimulationInterval(() => this.tick(), TICK_MS);
   }
 
@@ -211,8 +206,7 @@ export class HubRoom extends Room {
         if (r === "full") (p.blocked = k), this.clients.find((c) => c.sessionId === sid)?.send("no", { why: "full" });
         else if (r === "ok" && this.board.slots[k].state === "open") {
           // joined an open crew: refuse what the player can't do in a crew
-          if (!p.account) this.refuse(sid, p, k, "guest", now);
-          else if (p.lesson) this.refuse(sid, p, k, "lesson", now);
+          if (p.lesson) this.refuse(sid, p, k, "lesson", now);
         }
       }
     }

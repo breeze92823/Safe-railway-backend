@@ -59,6 +59,6 @@ export class Seats {
     return this.seats.filter(Boolean).length;
   }
   roster() {
-    return this.seats.map((s, i) => (s ? { seat: i, name: s.name, on: s.heldUntil ? 0 : 1 } : null));
+    return this.seats.map((s, i) => (s ? { seat: i, name: s.name, on: s.heldUntil ? 0 : 1, uid: s.account } : null));
   }
 }

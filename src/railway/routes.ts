@@ -2,7 +2,7 @@ import express, { type Application } from "express";
 
 import { authenticate } from "../boxity.js";
 import { OPS_PER_CALL } from "./catalog.js";
-import { applyOps, loadSave } from "./store.js";
+import { adReward, applyOps, loadSave, videoState, watchVideo } from "./store.js";
 
 // Iron Frontier Railway save API (Phase 10). Plain HTTP on the game server's Express app (no room
 // needed: networking is a later phase). Small JSON both ways.
@@ -25,6 +25,27 @@ export function railwayRoutes(app: Application) {
     } catch (err) {
       console.warn("[railway] load failed", err);
       res.status(503).json({ error: "load" });
+    }
+  });
+
+  // Rewarded videos (src/platform/rewarded.ts): the client sends Boxity's one-time reward token; the server verifies it.
+  app.get("/api/railway/video", async (req, res) => {
+    const userId = await authenticate(req.headers.authorization);
+    if (!userId) return res.status(401).json({ error: "auth" });
+    try {
+      res.json(await videoState(userId));
+    } catch {
+      res.status(503).json({ error: "load" });
+    }
+  });
+  app.post("/api/railway/video", json, async (req, res) => {
+    const userId = await authenticate(req.headers.authorization);
+    if (!userId) return res.status(401).json({ error: "auth" });
+    try {
+      res.json(req.body?.kind === "cash" ? await adReward(userId, req.body?.rewardToken) : await watchVideo(userId, req.body?.id, req.body?.rewardToken));
+    } catch (err) {
+      console.warn("[railway] video failed", err);
+      res.status(503).json({ error: "save" });
     }
   });
 

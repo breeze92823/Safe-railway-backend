@@ -89,7 +89,7 @@ export const GUEST_MIGRATE_MAX = 5000;
 
 // Onboarding (Phase 12), mirrors the client's ONBOARD. The tip is money only (never Gems/Robux),
 // paid once inside a `payout` op that carries `tutorial: true`; `mask` bounds the saved lesson bits.
-export const ONBOARD = { tip: 100, mask: 63 };
+export const ONBOARD = { tip: 100, mask: 63, lessonsMask: 255 }; // lessonsMask: the later short lessons (client ONBOARD.lessons), op `lesson`
 
 // Part D: upgrade levels (client LEVELS / levelPrice): level n costs price x MULT^(n-1), rounded to ROUND. Money only.
 export const LEVELS = { max: 5, mult: 1.8, round: 50 };

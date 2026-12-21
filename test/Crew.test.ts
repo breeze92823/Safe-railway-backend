@@ -303,10 +303,13 @@ describe("crew room", function () {
     return { c, got };
   };
 
-  it("refuses a join without a token", async () => {
-    const room = await colyseus.createRoom("crew", {});
-    await assert.rejects(colyseus.connectTo(room, {}));
-    await assert.rejects(colyseus.connectTo(room, { token: "forged" }));
+  it("seats a guest (no token, or a forged one) as a visitor with no save", async () => {
+    const room: any = await colyseus.createRoom("crew", {});
+    const g = await colyseus.connectTo(room, {});
+    const f = await colyseus.connectTo(room, { token: "forged" });
+    await sleep(200);
+    assert.notStrictEqual(g.sessionId, f.sessionId);
+    assert.strictEqual(room.seats.connected, 2);
   });
 
   it("three players share one train: snapshots, commands, seats, a refused fourth", async () => {

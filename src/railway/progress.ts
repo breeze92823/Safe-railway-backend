@@ -1,3 +1,4 @@
+import { cashMultiplier } from "../platform/events.js";
 import { applyLedger, cleanLedger, dayOf, freshLedger, LEDGER, pagesDone } from "../shared/crewSim.js";
 import { APPLIED_MAX, DEFAULTS, FREE, GUEST_LEDGER_MAX, LEVELS, PAGE_ITEMS, GUEST_MIGRATE_MAX, HISTORY, ONBOARD, ITEM, REP_GAIN, ROUTES, SAVE_VERSION, SLOTS, TENDER, levelPrice } from "./catalog.js";
 import type { Item } from "./catalog.js";
@@ -36,7 +37,7 @@ export interface Progress {
   train: Record<string, { paid: Record<string, number> }>;
   levels: Record<string, number>; // Part D: upgrade levels 2-5 (an owned item is level 1)
   routes: { unlocked: number[]; best: Record<string, number>; selected: number };
-  onboarding: { taught: number; done: boolean; rewarded: boolean };
+  onboarding: { taught: number; done: boolean; rewarded: boolean; lessons: number };
   hubGuide: boolean; // the hub's on-screen "how to play" card was finished or skipped: never shown again
   ledger: ReturnType<typeof freshLedger>;
   rep: number;
@@ -51,7 +52,7 @@ const int = (v: unknown, lo = 0, hi = 1e12) => (typeof v === "number" && Number.
 const str = (v: unknown, max = 64) => (typeof v === "string" ? v.slice(0, max) : "");
 
 export function fresh(): Progress {
-  return { version: SAVE_VERSION, wallet: 0, owned: FREE.slice(), equipped: { ...DEFAULTS }, train: {}, levels: {}, routes: { unlocked: [1], best: {}, selected: 1 }, onboarding: { taught: 0, done: false, rewarded: false }, hubGuide: false, ledger: freshLedger(), rep: 0, runs: 0, bestPayout: 0, history: [], applied: [], migrated: [] };
+  return { version: SAVE_VERSION, wallet: 0, owned: FREE.slice(), equipped: { ...DEFAULTS }, train: {}, levels: {}, routes: { unlocked: [1], best: {}, selected: 1 }, onboarding: { taught: 0, done: false, rewarded: false, lessons: 0 }, hubGuide: false, ledger: freshLedger(), rep: 0, runs: 0, bestPayout: 0, history: [], applied: [], migrated: [] };
 }
 
 export function summary(r: any): RunSummary | null {
@@ -105,7 +106,7 @@ function upgrade(p: any): any {
 function upgrade3(p: any): any {
   if (int(p?.version, 0, 99) >= 3) return p;
   const played = int(p.runs) > 0 || int(p.bestPayout) > 0 || (Array.isArray(p.history) && p.history.length > 0);
-  return { ...p, onboarding: played ? { taught: ONBOARD.mask, done: true, rewarded: true } : { taught: 0, done: false, rewarded: false }, version: 3 };
+  return { ...p, onboarding: played ? { taught: ONBOARD.mask, done: true, rewarded: true, lessons: ONBOARD.lessonsMask } : { taught: 0, done: false, rewarded: false, lessons: 0 }, version: 3 };
 }
 
 // 3 -> 4 (Phase 17a): the Outlaw Ledger and the day's contracts. Past arrests were never recorded by kind: the book starts empty.
@@ -128,9 +129,13 @@ export function lockedBy(p: Progress, it: Item): string {
   return "";
 }
 
-function cleanOnboarding(o: any): Progress["onboarding"] {
+// lessons: the later short lessons seen. A save from before they existed has none recorded: 2+ runs = past them (all
+// marked), anyone newer still gets them (mirrors the client's save/progress.js).
+function cleanOnboarding(o: any, runs = 0): Progress["onboarding"] {
   const done = o?.done === true;
-  return { taught: int(o?.taught, 0, ONBOARD.mask) & ONBOARD.mask, done, rewarded: done || o?.rewarded === true };
+  const L = ONBOARD.lessonsMask;
+  const lessons = typeof o?.lessons === "number" ? int(o.lessons, 0, L) & L : runs >= 2 ? L : 0;
+  return { taught: int(o?.taught, 0, ONBOARD.mask) & ONBOARD.mask, done, rewarded: done || o?.rewarded === true, lessons };
 }
 
 function cleanRoutes(r: any): Progress["routes"] {
@@ -180,7 +185,7 @@ export function clean(raw: any): Progress {
       if (it?.levels && n >= 2 && owns(out, id)) out.levels[id] = n;
     }
   }
-  out.onboarding = cleanOnboarding(p.onboarding);
+  out.onboarding = cleanOnboarding(p.onboarding, int(p.runs));
   out.hubGuide = p.hubGuide === true;
   out.rep = int(p.rep ?? 0, -1e6, 1e6);
   out.runs = int(p.runs);
@@ -245,10 +250,11 @@ export function applyOp(p: Progress, op: any, clock: Clock, who = "me"): Result 
       if (clock.tokens < 1) return { id, ok: false, reason: "rate" };
       clock.tokens -= 1;
       n = Math.min(n, R.maxPayout);
+      n = Math.round(n * cashMultiplier()); // a Boxity event (Double Cash): the server's own multiplier, 1 when none is running
       // Old Gus's tip: only the first Route 1 payout of a save that has not finished or skipped
       // the tutorial, and only when the op says it was the tutorial run. Decided here, once.
       const tip = op.tutorial === true && run.route === 1 && !p.onboarding.done && !p.onboarding.rewarded ? ONBOARD.tip : 0;
-      p.onboarding = { taught: ONBOARD.mask, done: true, rewarded: true };
+      p.onboarding = { taught: ONBOARD.mask, done: true, rewarded: true, lessons: p.onboarding.lessons };
       p.wallet += n + tip;
       p.runs++;
       p.bestPayout = Math.max(p.bestPayout, n);
@@ -281,9 +287,17 @@ export function applyOp(p: Progress, op: any, clock: Clock, who = "me"): Result 
       p.onboarding.taught |= bits;
       return done({ id, ok: true, delta: 0 });
     }
+    case "lesson": {
+      // A later short lesson was played or skipped: bits are only ever added, nothing is given.
+      const L = ONBOARD.lessonsMask;
+      const bits = int(op.bit, 0, L) & L;
+      if (!bits || (p.onboarding.lessons | bits) === p.onboarding.lessons) return { id, ok: true, reason: "same", delta: 0 };
+      p.onboarding.lessons |= bits;
+      return done({ id, ok: true, delta: 0 });
+    }
     case "skip": {
       if (p.onboarding.done) return { id, ok: true, reason: "same", delta: 0 };
-      p.onboarding = { taught: p.onboarding.taught, done: true, rewarded: true }; // the tip is forfeited
+      p.onboarding = { taught: p.onboarding.taught, done: true, rewarded: true, lessons: p.onboarding.lessons }; // the tip is forfeited
       return done({ id, ok: true, delta: 0 });
     }
     case "hubguide": {
@@ -405,7 +419,8 @@ export function applyOp(p: Progress, op: any, clock: Clock, who = "me"): Result 
       for (const [rid, v] of Object.entries(g.routes.best)) p.routes.best[rid] = Math.max(p.routes.best[rid] ?? 0, Math.min(v, ROUTES[+rid].maxPayout));
       p.history = p.history.concat(g.history).sort((a, b) => a.at - b.at).slice(-HISTORY);
       p.onboarding.taught |= g.onboarding.taught;
-      if (g.onboarding.done) p.onboarding = { taught: ONBOARD.mask, done: true, rewarded: true };
+      p.onboarding.lessons |= g.onboarding.lessons;
+      if (g.onboarding.done) p.onboarding = { taught: ONBOARD.mask, done: true, rewarded: true, lessons: p.onboarding.lessons };
       // The guest's Ledger entries: at most GUEST_LEDGER_MAX kinds, never a page's cosmetic or money (a guest save cannot be checked).
       let room = GUEST_LEDGER_MAX;
       for (let b = 0; b < 15 && room > 0; b++) {

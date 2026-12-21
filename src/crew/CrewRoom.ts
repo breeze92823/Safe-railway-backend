@@ -2,7 +2,7 @@ import { Client, CloseCode, Room, ServerError } from "colyseus";
 
 import { devAuthAllowed, verifyToken } from "../boxity.js";
 import { ITEM } from "../railway/catalog.js";
-import { levelOf, owns, paidOf } from "../railway/progress.js";
+import { fresh, levelOf, owns, paidOf } from "../railway/progress.js";
 import { loadSave, applyOps } from "../railway/store.js";
 import { createCrewSim, decodePoseBytes, encodeSnap, routeById } from "../shared/crewSim.js";
 import { HOLD_MS, Seats } from "./seats.js";
@@ -20,6 +20,7 @@ const TICK = 1 / 30; // s, the sim step
 const SNAP_MS = 100;
 const CMD_RATE = 40; // commands per second per seat (token bucket)
 const CMD_BURST = 60;
+const GUEST = "guest-";
 const EMPTY_CLOSE_MS = 60_000; // nobody connected this long: the run is gone
 
 interface Join {
@@ -46,6 +47,7 @@ export class CrewRoom extends Room {
   private paid = new Set<number>(); // run numbers already paid
   private runNo = 1; // this room's run counter (the sim's own serial restarts with each sim)
   private poses: (Uint8Array | null)[] = [null, null, null]; // each seat's latest avatar pose (raw wire bytes)
+  private emoteAt: number[] = [0, 0, 0];
   private profiles: ({ avatar: string; gun: string; coat: string } | null)[] = [null, null, null];
   private poseBucket = new Map<string, { tokens: number; at: number }>();
   private buf = new Uint8Array(192);
@@ -85,6 +87,17 @@ export class CrewRoom extends Room {
       const str = (v: unknown, n: number) => (typeof v === "string" && v.length <= n ? v : "");
       this.profiles[seat] = { avatar: str(msg?.avatar, 3000), gun: str(msg?.gun, 24), coat: str(msg?.coat, 24) };
       this.broadcast("profiles", this.profilesOut());
+    },
+    // An emote the player picked in Boxity's wheel: the catalogue id (24 hex chars, opaque), or "" = stop. Relayed to the others
+    // with the seat it came from (never taken from the client), at most a few a second.
+    emote: (client: Client, msg: any) => {
+      const seat = this.seats.seatOf(client.sessionId);
+      if (seat < 0) return;
+      const id = typeof msg?.id === "string" && /^[a-zA-Z0-9]{1,32}$/.test(msg.id) ? msg.id : "";
+      const now = Date.now();
+      if (now - (this.emoteAt[seat] ?? 0) < 250) return;
+      this.emoteAt[seat] = now;
+      this.broadcast("emote", { seat, id });
     },
     // Local development / tests only: bandits now.
     devAttack: (client: Client, msg: { riders?: number }) => {
@@ -130,13 +143,15 @@ export class CrewRoom extends Room {
   }
 
   // Identity is the Bloxity token only (src/boxity.ts); `dev` stands in for it outside production.
-  async onAuth(_client: Client, options: Join) {
+  async onAuth(client: Client, options: Join) {
     let id = "";
     let name = "";
     const user = await verifyToken(options?.token);
     if (user) (id = user.id), (name = user.username);
     else if (devAuthAllowed() && typeof options?.dev === "string" && options.dev && !/^(g-|guest-)/.test(options.dev)) (id = options.dev.slice(0, 128)), (name = options.dev);
-    if (!id) throw new ServerError(401, "sign in to join a crew");
+    // No account: a guest rides too. Its seat id is private to this connection (the dev ids g-/guest- can never claim it),
+    // it has no save on the server and no payout (see saveOf / payOut).
+    if (!id) (id = `${GUEST}${client.sessionId}`), (name = "Visitor");
     return { id, name: String(options?.name || name || "Player").slice(0, 32) };
   }
 
@@ -170,7 +185,7 @@ export class CrewRoom extends Room {
   }
 
   private async makeSim(account: string, options: Join) {
-    const save = await loadSave(account);
+    const save = await this.saveOf(account);
     const wanted = Number(options?.route);
     // The hub (src/hub) names the route when it makes the room (server side only); else the first joiner's own pick.
     const route = this.hubRoute ? this.hubRoute : save.routes.unlocked.includes(wanted) ? wanted : save.routes.selected;
@@ -179,6 +194,10 @@ export class CrewRoom extends Room {
     if (devAuthAllowed() && Number(options?.timeScale) > 1) this.timeScale = Math.min(40, Number(options.timeScale));
     this.attach(createCrewSim({ routeId: this.routeId, upgrades: this.upgrades }));
   }
+
+  private isGuest = (account: string) => account.startsWith(GUEST);
+  // A guest has no server save: a fresh one stands in (route 1, no upgrades), nothing is read or written.
+  private saveOf = (account: string) => (this.isGuest(account) ? Promise.resolve(fresh()) : loadSave(account));
 
   // The sim, with the seats as they stand (a new run keeps the crew).
   private attach(sim: any) {
@@ -216,7 +235,7 @@ export class CrewRoom extends Room {
     const it = ITEM.get(item);
     const fromAcc = this.seats.accountOf(from);
     const toAcc = this.seats.accountOf(Number.isInteger(to) ? to : -1);
-    if (!it?.train || !fromAcc || !toAcc) return { ok: false, reason: "who" };
+    if (!it?.train || !fromAcc || !toAcc || this.isGuest(fromAcc) || this.isGuest(toAcc)) return { ok: false, reason: "who" };
     if (!(ask > 0)) return { ok: false, reason: "amount" };
     const owner = await loadSave(toAcc);
     const wallet = (await loadSave(fromAcc)).wallet;
@@ -240,7 +259,7 @@ export class CrewRoom extends Room {
     const up: Record<string, number> = {};
     for (const s of this.seats.roster()) {
       if (!s) continue;
-      const save = await loadSave(this.seats.accountOf(s.seat));
+      const save = await this.saveOf(this.seats.accountOf(s.seat));
       for (const id of ["tender", "boiler", "brake"]) up[id] = Math.max(up[id] ?? 0, levelOf(save, id));
     }
     this.upgrades = up;
@@ -297,6 +316,10 @@ export class CrewRoom extends Room {
       const account = this.seats.accountOf(p.id);
       if (!account) {
         out[p.id] = { ok: false, reason: "gone" }; // the seat was released: no payout (their job sat empty)
+        continue;
+      }
+      if (this.isGuest(account)) {
+        out[p.id] = { ok: false, reason: "guest" }; // no account to pay into: the client books it in its own browser save
         continue;
       }
       try {
