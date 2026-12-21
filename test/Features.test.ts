@@ -108,9 +108,7 @@ describe("Routes 3-6 and their features (Phase 16b)", () => {
   // --- Phase 16c: the gang boss and snow ---
   function bossSim(route = 5) {
     const sim: any = createCrewSim({ routeId: route, rand: mulberry(11), noHazards: true });
-    sim.setMode(0, "human");
-    sim.setMode(1, "ai");
-    sim.setMode(2, "ai");
+    for (let i = 0; i < 3; i++) sim.setSeat(i, "on"); // a full crew meets the boss at full strength (CREW_SIZE.bossHp)
     sim.train.speed = 13;
     sim.devBoss();
     return sim;
@@ -141,7 +139,8 @@ describe("Routes 3-6 and their features (Phase 16b)", () => {
       if (i % 6 === 0) sim.command(1, { c: "bossHit", part: "rider", w: 2 });
     }
     assert.strictEqual(sim.boss.state.hp, 1);
-    assert.strictEqual(sim.command(1, { c: "bossFinish", how: "rope" }), false, "an AI seat never finishes him");
+    sim.setSeat(2, "off");
+    assert.strictEqual(sim.command(2, { c: "bossFinish", how: "rope" }), false, "a seat nobody holds never finishes him");
     assert.strictEqual(sim.command(0, { c: "bossFinish", how: "bullet" }), false);
     const cash = sim.economy.cash;
     assert.ok(sim.command(0, { c: "bossFinish", how: "shove" }));
@@ -161,7 +160,7 @@ describe("Routes 3-6 and their features (Phase 16b)", () => {
     assert.ok(counted <= BOSS.hitRate, `counted ${counted}`);
     evs(sim);
     const before = sim.economy.cash;
-    for (let i = 0; i < 30 * (BOSS.length + 5); i++) sim.step(1 / 30);
+    for (let i = 0; i < 30 * (BOSS.length + 5); i++) (sim.train.speed = 13), sim.step(1 / 30); // rolling (nobody drives here: no stall tow)
     const end = evs(sim).find((e: any) => e.k === "bossEnd");
     assert.ok(end && end.how === "escaped");
     assert.ok(end.amount <= BOSS.robCap && sim.economy.cash >= 0 && sim.economy.cash >= before - BOSS.robCap);
@@ -210,7 +209,7 @@ describe("Routes 3-6 and their features (Phase 16b)", () => {
   it("the rival race is decided by the room: a win pays the bonus, a loss costs a bounded amount, one at a time, the run goes on", () => {
     for (const [speed, won] of [[20, true], [2.5, false]] as const) {
       const sim: any = createCrewSim({ routeId: 6, rand: mulberry(21), noHazards: false });
-      sim.setMode(0, "human");
+      sim.setSeat(0, "on");
       sim.station.s0 = 1300; // a stop mark far enough ahead
       sim.train.speed = speed;
       sim.step(DT); // the sim's context (distance to the stop, the train's place) is filled each step

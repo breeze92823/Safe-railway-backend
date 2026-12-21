@@ -8,7 +8,7 @@
 export const HUB = {
   slots: 4,
   pickMs: 15_000, // the picker closes by itself
-  soloWaitMs: 5_000, // a solo crew leaves quickly (the AI fills the other seats)
+  soloWaitMs: 5_000, // a solo crew leaves quickly (the player rides alone: no AI crew)
   teamWaitMs: 30_000, // a duo/trio waits this long for players to join
   fullWaitMs: 5_000, // a full crew leaves after this
   startNowAfterMs: 10_000, // the leader may skip the wait only after this

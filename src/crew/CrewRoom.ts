@@ -4,7 +4,7 @@ import { devAuthAllowed, verifyToken } from "../boxity.js";
 import { ITEM } from "../railway/catalog.js";
 import { owns, paidOf } from "../railway/progress.js";
 import { loadSave, applyOps } from "../railway/store.js";
-import { AI, createAiBody, createCrewAi, createCrewSim, decodePoseBytes, encodeSnap, routeById, writePose } from "../shared/crewSim.js";
+import { createCrewSim, decodePoseBytes, encodeSnap, routeById } from "../shared/crewSim.js";
 import { HOLD_MS, Seats } from "./seats.js";
 
 // One crew run on one SERVER-AUTHORITATIVE train (Phase 13b). The room owns the engine sim, the
@@ -28,13 +28,11 @@ interface Join {
   name?: string;
   route?: number;
   timeScale?: number; // dev only: run the sim faster (tests)
-  ai?: boolean; // dev only: false = no AI crew in this room (tests of the plain rules)
-  aiLevel?: string; // dev only
 }
 
-// How a seat is played (Phase 14): a connected player, a dropped player's stand-in, an empty seat, or a seat a player has
-// claimed but not boarded yet (the AI carries on until the first pose that is aboard).
-type Mode = "human" | "standin" | "ai" | "handoff";
+// A seat's player: connected, dropped (the seat is held for CREW.hold), or nobody. There is no AI crew: an empty seat stays empty,
+// a dropped player's job sits empty until they are back, and when nobody aboard is connected the train slows to a stop and waits.
+type SeatState = "on" | "held" | "off";
 
 export class CrewRoom extends Room {
   maxClients = 3;
@@ -52,16 +50,6 @@ export class CrewRoom extends Room {
   private poseBucket = new Map<string, { tokens: number; at: number }>();
   private buf = new Uint8Array(192);
   private emptySince = 0;
-  // AI crew (Phase 14): the brain thinks 4x a second inside the sim tick and acts only through sim.command; its bodies are
-  // car-space walkers whose poses ride the snapshot's pose slots (the same bytes a human's avatar uses).
-  private ai: any = null;
-  private bodies: any[] = [];
-  private modes: Mode[] = ["ai", "ai", "ai"];
-  private aiOn = true;
-  private aiLevel = AI.level as string;
-  private humanProfiles: ({ avatar: string; gun: string; coat: string } | null)[] = [null, null, null];
-  private aiPose = { flags: 0, car: 0, x: 0, y: 0, z: 0, yaw: 0, speed: 0 };
-  private aiView = new DataView(new ArrayBuffer(16));
   lastPayout: Record<number, { ok: boolean; delta?: number; reason?: string }> = {};
 
   messages = {
@@ -85,10 +73,9 @@ export class CrewRoom extends Room {
       b.tokens -= 1;
       const clean = decodePoseBytes(bytes, this.sim?.maxCar ?? 5);
       if (clean) {
-        if (this.modes[seat] === "handoff" && (clean[0] & 16) === 0) this.setMode(seat, "human"); // boarded: the AI steps aside
-        if (this.modes[seat] !== "human") return; // the AI still plays this seat
         this.poses[seat] = clean;
-        this.sim?.noteGround(seat, (clean[0] & 16) !== 0);
+        const ground = (clean[0] & 16) !== 0;
+        this.sim?.noteGround(seat, ground, ground ? -1 : clean[1]); // car 0 = the engine (an empty cab holds: BOILER.hold)
       }
     },
     // Who I look like (the Bloxity look JSON, bounded) and what I carry: relayed to the others, never parsed here.
@@ -96,7 +83,7 @@ export class CrewRoom extends Room {
       const seat = this.seats.seatOf(client.sessionId);
       if (seat < 0) return;
       const str = (v: unknown, n: number) => (typeof v === "string" && v.length <= n ? v : "");
-      this.humanProfiles[seat] = { avatar: str(msg?.avatar, 3000), gun: str(msg?.gun, 24), coat: str(msg?.coat, 24) };
+      this.profiles[seat] = { avatar: str(msg?.avatar, 3000), gun: str(msg?.gun, 24), coat: str(msg?.coat, 24) };
       this.broadcast("profiles", this.profilesOut());
     },
     // Local development / tests only: bandits now.
@@ -163,10 +150,7 @@ export class CrewRoom extends Room {
       this.starting ??= this.makeSim(auth.id, options);
       await this.starting;
     }
-    // A friend taking an AI seat: the AI carries on until they board (its points go to the pool, nobody inherits them); a player
-    // coming back to their held seat takes it at once. A room without AI seats the human directly.
-    this.setMode(seat, this.modes[seat] === "ai" && this.aiOn && this.sim!.time > 0.5 ? "handoff" : "human");
-    if (this.sim!.jobOf(seat) === 0 && this.firstHuman(seat)) this.sim!.command(seat, { c: "job", j: 1 }); // the first player starts as the engineer
+    this.setSeat(seat, "on");
     client.send("welcome", { seat, rejoined, roster: this.rosterOut(), snap: this.sim!.snapshot(), hold: HOLD_MS / 1000, profiles: this.profilesOut(), cars: this.sim!.maxCar + 1, route: this.sim!.route.id });
     this.broadcast("roster", this.rosterOut());
   }
@@ -193,100 +177,36 @@ export class CrewRoom extends Room {
     this.routeId = routeById(route).id;
     this.upgrades = { tender: owns(save, "tender"), boiler: owns(save, "boiler"), brake: owns(save, "brake") };
     if (devAuthAllowed() && Number(options?.timeScale) > 1) this.timeScale = Math.min(40, Number(options.timeScale));
-    if (devAuthAllowed() && options?.ai === false) this.aiOn = false;
-    if (devAuthAllowed() && typeof options?.aiLevel === "string") this.aiLevel = options.aiLevel;
     this.attach(createCrewSim({ routeId: this.routeId, upgrades: this.upgrades }));
   }
 
-  // The sim and its AI crew: every seat starts as an AI seat, then the humans take theirs.
+  // The sim, with the seats as they stand (a new run keeps the crew).
   private attach(sim: any) {
     this.sim = sim;
-    this.ai = createCrewAi({ gate: sim, level: this.aiLevel });
-    this.bodies = [0, 1, 2].map((i) => createAiBody(i));
-    for (let i = 0; i < 3; i++) {
-      const r = this.seats.roster()[i];
-      this.modes[i] = "ai";
-      this.setMode(i, !r ? "ai" : r.on ? "human" : "standin", true);
-    }
+    const roster = this.seats.roster();
+    for (let i = 0; i < 3; i++) this.setSeat(i, !roster[i] ? "off" : roster[i]!.on ? "on" : "held", true);
   }
-  private firstHuman(seat: number) {
-    return this.modes.every((m, i) => i === seat || m === "ai");
-  }
-  // One place decides how a seat is played (sim rules, the brain, the body, who is shown).
-  private setMode(seat: number, mode: Mode, quiet = false) {
+  private setSeat(seat: number, state: SeatState, quiet = false) {
     if (!this.sim) return;
-    const was = this.modes[seat];
-    if (!this.aiOn && mode === "ai") {
-      this.modes[seat] = "ai";
-      this.poses[seat] = null;
-      return; // no AI crew in this room: an empty seat is just empty
-    }
-    this.modes[seat] = mode;
-    this.sim.setMode(seat, mode);
-    const aiRun = mode !== "human";
-    this.ai.enable(seat, aiRun);
-    const body = this.bodies[seat];
-    if (aiRun) {
-      if (!body.on) body.show();
-    } else {
-      body.hide();
-      if (was !== "human") this.poses[seat] = null;
-    }
-    if (!quiet) {
-      this.broadcast("roster", this.rosterOut());
-      this.broadcast("profiles", this.profilesOut());
-    }
+    this.sim.setSeat(seat, state);
+    if (state !== "on") this.poses[seat] = null;
+    if (!quiet) this.broadcast("roster", this.rosterOut());
   }
-  // The roster the clients see: an empty seat holds an AI crew member (a name and a job), a held seat its dropped player.
   private rosterOut() {
-    const base = this.seats.roster();
-    return base.map((r, i) => {
-      const ai = this.aiOn && (this.modes[i] === "ai" || this.modes[i] === "handoff");
-      if (ai) return { seat: i, name: AI.personas[i].name, on: 1, ai: 1, job: this.ai?.brain(i)?.job ?? 0 };
-      return r ? { ...r, ai: this.modes[i] === "standin" ? 1 : 0, job: this.sim?.jobOf(i) ?? 0 } : null;
-    });
+    return this.seats.roster();
   }
   private profilesOut() {
-    return [0, 1, 2].map((i) => {
-      const ai = this.aiOn && (this.modes[i] === "ai" || this.modes[i] === "handoff" || this.modes[i] === "standin");
-      if (ai && this.modes[i] !== "standin") return { avatar: "", gun: "revolver", coat: "", ai: 1, tint: AI.personas[i].tint };
-      return this.humanProfiles[i] ?? this.profiles[i];
-    });
+    return this.profiles.slice();
   }
   private routeId = 1;
   private routeStartS = 0;
   private upgrades = {};
-
-  // The AI's turn inside the sim tick: think (4 Hz inside), then walk the bodies of the seats it plays.
-  private tickAi() {
-    this.ai.think(TICK);
-    for (let i = 0; i < 3; i++) {
-      if (this.modes[i] === "human") continue;
-      const b = this.ai.brain(i);
-      this.bodies[i].update(TICK, b.job, b.act, this.sim.ice); // snow: the AI's roof walk slows like the solo AI's (Phase 17)
-    }
-  }
-  // The AI's poses ride the same pose slots as a human's (10/s): written into the snapshot's raw bytes.
-  private aiPoses() {
-    for (let i = 0; i < 3; i++) {
-      if (this.modes[i] === "human") continue;
-      const body = this.bodies[i];
-      if (!body.on) {
-        this.poses[i] = null;
-        continue;
-      }
-      body.pose(this.aiPose, this.ai.brain(i).act);
-      const n = writePose(this.aiView, 0, this.aiPose);
-      this.poses[i] = new Uint8Array(this.aiView.buffer.slice(0, n));
-    }
-  }
 
   // Test seam (never in production): steps the sim `seconds` ahead at once.
   advance(seconds: number) {
     if (!devAuthAllowed() || !this.sim) return;
     for (let t = 0; t < seconds; t += TICK) {
       this.sim.step(TICK);
-      if (this.aiOn) this.tickAi();
     }
   }
 
@@ -331,10 +251,7 @@ export class CrewRoom extends Room {
     this.runNo++;
     const next = createCrewSim({ routeId, upgrades: this.upgrades, startS: old.train.s, serial: this.runNo, routeStartS: this.routeStartS });
     void old;
-    const modes = this.modes.slice();
     this.attach(next);
-    for (let i = 0; i < 3; i++) if (modes[i] === "human" || modes[i] === "standin") this.setMode(i, modes[i], true);
-    for (let i = 0; i < 3; i++) if (next.jobOf(i) === 0 && modes[i] === "human" && this.firstHuman(i)) next.command(i, { c: "job", j: 1 });
     this.broadcast("restart", { snap: next.snapshot() });
   }
 
@@ -347,20 +264,18 @@ export class CrewRoom extends Room {
       this.acc += Math.min(0.25, ms / 1000) * this.timeScale;
       while (this.acc >= TICK) {
         this.sim.step(TICK);
-        if (this.aiOn) this.tickAi();
         this.acc -= TICK;
       }
       for (const seat of this.seats.expire(Date.now())) {
         this.broadcast("left", { seat });
-        this.humanProfiles[seat] = null;
-        this.setMode(seat, "ai"); // a hold that ran out: the seat is the AI's (what the player earned there is forfeited, as before)
+        this.profiles[seat] = null;
+        this.setSeat(seat, "off"); // a hold that ran out: the seat is empty (what the player earned there is forfeited)
       }
       if (this.sim.run.state === "payout" && !this.paid.has(this.runNo)) void this.payOut();
     }, 1000 / 30);
     this.clock.setInterval(() => {
       if (!this.sim) return;
       const events = this.sim.drainEvents();
-      if (this.aiOn) this.aiPoses();
       const n = encodeSnap(this.buf, this.sim.snapshot(), this.poses);
       this.broadcast("s", this.buf.slice(0, n));
       if (events.length) this.broadcast("ev", events);
@@ -379,10 +294,6 @@ export class CrewRoom extends Room {
     const result = sim.run.result;
     const out: Record<string, unknown> = {};
     for (const p of result.players) {
-      if (p.ai) {
-        out[p.id] = { ok: false, reason: "ai" }; // an AI seat's money never reaches an account (its share was settled into the books)
-        continue;
-      }
       const account = this.seats.accountOf(p.id);
       if (!account) {
         out[p.id] = { ok: false, reason: "gone" }; // the seat was released: no payout (their job sat empty)
@@ -409,9 +320,8 @@ export class CrewRoom extends Room {
       if (seat >= 0) {
         this.poses[seat] = null;
         this.profiles[seat] = null;
-        this.humanProfiles[seat] = null;
-        this.setMode(seat, "ai"); // a leaver forfeits their share; an AI crew member takes the seat
-        this.broadcast("roster", this.rosterOut());
+        this.setSeat(seat, "off"); // a leaver forfeits their share; the seat stays empty for a friend to join at the next stop
+        this.broadcast("profiles", this.profilesOut());
       }
       return;
     }
@@ -420,9 +330,7 @@ export class CrewRoom extends Room {
     const name = this.seats.roster()[seat0]?.name ?? "Player";
     const seat = this.seats.hold(client.sessionId, Date.now());
     if (seat >= 0) {
-      this.poses[seat] = null;
-      this.setMode(seat, "standin"); // an AI plays the dropped player's seat for the hold; it is theirs again if they return
-      this.broadcast("roster", this.rosterOut());
+      this.setSeat(seat, "held"); // the seat is theirs for the hold; their job sits empty (alone: the train slows to a stop and waits)
     }
     // The same session may come back (WiFi blip) and keeps its seat; a NEW connection of the
     // account (a reloaded page) takes the held seat in onJoin -> seats.claim.
@@ -430,8 +338,7 @@ export class CrewRoom extends Room {
       await this.allowReconnection(client, HOLD_MS / 1000);
       if (account && this.seats.claim(account, name, client.sessionId, Date.now()).seat >= 0) {
         const back = this.seats.seatOf(client.sessionId);
-        if (this.sim && back >= 0) this.setMode(back, "human", true);
-        this.broadcast("roster", this.rosterOut());
+        if (this.sim && back >= 0) this.setSeat(back, "on");
         if (this.sim) client.send("welcome", { seat: back, rejoined: true, roster: this.rosterOut(), snap: this.sim.snapshot(), hold: HOLD_MS / 1000, profiles: this.profilesOut(), cars: this.sim.maxCar + 1, route: this.sim.route.id });
       }
     } catch {

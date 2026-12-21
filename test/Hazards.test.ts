@@ -1,6 +1,6 @@
 import assert from "assert";
 
-import { HAZARDS, createCrewAi, createCrewSim, decodeSnap, encodeSnap, newSnap } from "../src/shared/crewSim.js";
+import { HAZARDS, createCrewSim, decodeSnap, encodeSnap, newSnap } from "../src/shared/crewSim.js";
 import { botStep, newBot } from "./crewBot.js";
 
 // Phase 15: special bandits and random events, headless (the same shared rules the room and the solo game run).
@@ -36,6 +36,7 @@ function drive(route: number, seed: number, onEvent?: (e: any, sim: any) => void
 function rolling(route = 2, seed = 5) {
   const sim = createCrewSim({ routeId: route, rand: mulberry(seed) });
   sim.seat(0);
+  sim.noteGround(0, false, 0); // the engineer is in the cab (an empty cab would hold: BOILER.hold)
   sim.train.speed = 13;
   sim.train.s += 700;
   sim.run.departed = true;
@@ -222,39 +223,36 @@ describe("hazards (Phase 15)", () => {
     assert.strictEqual(out.hz.w, sim.hz.weather);
   });
 
-  it("the AI crew meets events only through commands, sees only what a human sees, and sometimes fails", () => {
-    let saved = 0;
-    let lost = 0;
-    let braked = 0;
+  it("a crew meets events only through commands: whistling at a herd and shooting a bundle counter them, the books stay >= $0", () => {
+    let countered = 0;
+    let ended = 0;
     for (let seed = 1; seed <= 10; seed++) {
       const sim = createCrewSim({ routeId: 2, rand: mulberry(seed) });
-      const sent: string[] = [];
-      let views = 0;
-      // The gate is only command + fillView: anything else the brain reaches for would be undefined and throw.
-      const gate = {
-        command: (seat: number, m: any) => (sent.push(m.c), sim.command(seat, m)),
-        fillView: (v: any) => (views++, sim.fillView(v)),
-      };
-      const ai = createCrewAi({ gate, rand: mulberry(seed + 100) });
-      for (let i = 0; i < 3; i++) (sim.setMode(i, "ai"), ai.enable(i, true));
-      for (let n = 0; n < 30 * 1500 && sim.run.state !== "payout"; n++) {
-        sim.step(DT);
-        ai.think(DT);
-        if (n % 90 === 0 && sim.manifest.index !== -1) sim.command(0, { c: "manifest", tiers: [] });
-        for (const e of sim.drainEvents()) {
-          if (e.k === "hazEnd") {
-            if (e.how === "saved") saved++;
-            else if (e.how === "lost") lost++;
-            else if (e.how === "braked") braked++;
+      for (let i = 0; i < 3; i++) sim.setSeat(i, "on");
+      sim.train.speed = 14;
+      sim.station.s0 = sim.train.s + 3000; // a long open line
+      sim.step(DT);
+      for (const kind of ["herd", "dynamite", "uncoupler"]) {
+        if (!sim.devHazard(kind)) continue;
+        for (let n = 0; n < 30 * 90; n++) {
+          sim.train.speed = 14;
+          sim.step(DT);
+          if (n === 30 * 4) {
+            if (kind === "herd") (sim.command(0, { c: "whistle", on: true }), sim.command(0, { c: "whistle", on: false }));
+            else sim.command(1, { c: "counter", id: sim.hz.id, how: kind === "dynamite" ? "bundle" : "shot" });
+          }
+          const evs = sim.drainEvents();
+          if (evs.some((e: any) => e.k === "hazEnd")) {
+            ended++;
+            if (evs.some((e: any) => e.k === "hazEnd" && (e.how === "saved" || e.how === "scattered" || e.how === "braked"))) countered++;
+            break;
           }
         }
+        for (let n = 0; n < 30 * (HAZARDS.quiet + 2); n++) (sim.train.speed = 14), sim.step(DT), sim.drainEvents();
       }
-      assert.ok(views > 0);
       assert.ok(sim.economy.cash >= 0);
     }
-    assert.ok(saved + braked > 0, "the AI counters some");
-    assert.ok(saved + lost + braked > 0);
-    // not perfect: with 10 seeds the steady AI should lose at least one car or take one blast across the set (a loose bound).
-    void lost;
+    assert.ok(ended > 0, "the incidents end");
+    assert.ok(countered > 0, "a crew that acts in time counters some");
   });
 });

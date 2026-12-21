@@ -6,7 +6,7 @@ import { __setVerifierForTest } from "../src/boxity.js";
 import { Seats } from "../src/crew/seats.js";
 import { owns } from "../src/railway/progress.js";
 import { __setRailwayForTest, applyOps, loadSave } from "../src/railway/store.js";
-import { LEDGER, createCrewSim, decodePoseBytes, decodeSnap, encodeSnap, newSnap, readPose, writePose } from "../src/shared/crewSim.js";
+import { CREW_SIZE, LEDGER, createCrewSim, decodePoseBytes, decodeSnap, encodeSnap, newSnap, readPose, writePose } from "../src/shared/crewSim.js";
 import { botStep, newBot } from "./crewBot.js";
 import { testServer } from "./server.js";
 
@@ -96,7 +96,8 @@ describe("crew sim (shared rules)", () => {
     assert.strictEqual(sim.command(1, { c: "arrest", ok: true }), true);
     assert.strictEqual(sim.command(1, { c: "arrest", ok: true }), false, "only three outlaws were reported");
     const tiers = sim.economy.route.bountyTiers;
-    assert.strictEqual(sim.economy.cash, cash0 + tiers[1] + tiers[1] + tiers[0], "tier 9 is bounded to the top tier");
+    const m = CREW_SIZE.bounty[2]; // two seats: a duo's bounties (crew size, no AI crew)
+    assert.strictEqual(sim.economy.cash, cash0 + Math.round(tiers[1] * m) * 2 + Math.round(tiers[0] * m), "tier 9 is bounded to the top tier");
     assert.ok(sim.economy.tally[0] > 0 && sim.economy.tally[1] > 0, "each arrester's tally");
     for (let i = 0; i < 5; i++) sim.command(0, { c: "arrest", ok: false });
     assert.strictEqual(sim.manifest.wrong, 3, "wrong arrests are capped per stop");
@@ -283,7 +284,7 @@ describe("crew room", function () {
   });
 
   const join = async (room: any, who: string, opts: Record<string, unknown> = {}) => {
-    const c = await colyseus.connectTo(room, { token: `tok-${who}`, ai: false, ...opts }); // the plain-rules tests run without AI crew (Phase 14 tests ask for it)
+    const c = await colyseus.connectTo(room, { token: `tok-${who}`, ...opts });
     const got: any = { bytes: [] as number[], ev: [] as any[], profiles: null, snaps: [] as any[], welcome: null, payout: null, no: [] as any[], roster: null };
     c.onMessage("welcome", (m: any) => (got.welcome = m));
     c.onMessage("s", (m: any) => {
@@ -490,6 +491,8 @@ describe("crew room", function () {
     (b.c as any).connection.close(3001);
     await sleep(100);
     assert.strictEqual(room.seats.roster()[1]?.on, 0, "held, not gone");
+    assert.strictEqual(room.sim.crewSize, 2, "a held seat is still crew");
+    assert.strictEqual(room.sim.unmanned, false, "a duo with one dropped keeps rolling");
     const b2 = await join(room, "rj2");
     await sleep(150);
     assert.strictEqual(b2.got.welcome.seat, 1);
@@ -498,5 +501,14 @@ describe("crew room", function () {
     await a.c.leave();
     await sleep(100);
     assert.strictEqual(room.seats.roster()[0], null);
+    assert.strictEqual(room.sim.crewSize, 1, "the leaver's seat stays empty: no AI takes it");
+    // the last player drops: nobody aboard is connected, the train slows to a stop and waits for them
+    (b2.c as any).connection.close(3001);
+    await sleep(100);
+    assert.strictEqual(room.sim.unmanned, true);
+    const b3 = await join(room, "rj2");
+    await sleep(150);
+    assert.strictEqual(b3.got.welcome.seat, 1);
+    assert.strictEqual(room.sim.unmanned, false, "back aboard: the train is theirs again");
   });
 });

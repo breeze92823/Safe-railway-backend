@@ -261,8 +261,11 @@ var TRAIN = {
     zone: { x: 1.4, zMin: 2.3, zMax: 4.95 },
     // standing here (on the floor) puts the player at the controls
     door: { y: 0.57, width: 0.6, height: 0.5 },
-    gauge: { x: 0.48, y: 1.52, radius: 0.16 },
-    throttle: { x: 0.62, y: 1.25, length: 0.5, closed: 0.15, open: 1.25, reverse: -0.25 },
+    gauge: { x: 0.24, y: 1.56, radius: 0.15 },
+    // twin gauges on the backhead: steam at +x, brake at -x
+    interiorLod: { show: 30, hide: 34 },
+    // m from the cab: the detailed interior is drawn only this close (hysteresis)
+    throttle: { x: 0.62, y: 0.98, length: 0.5, closed: 0.15, open: 1.25, reverse: -0.25 },
     // lever angle about X (radians)
     brake: { x: 0.98, z: 3.15, length: 1.05, released: -0.4, applied: 0.45 },
     whistle: { x: 0.32, z: 2.95 },
@@ -331,7 +334,13 @@ var BOILER = {
   greenBonus: 0.1,
   // bonus distance per m run in the green
   // Burst and the patch minigame.
-  patch: { time: 20, seams: 5, hits: 3, recoverPressure: 0.3, recoverFire: 0.25 }
+  patch: { time: 20, seams: 5, hits: 3, recoverPressure: 0.3, recoverFire: 0.25 },
+  // Nobody in the cab (a lone player off fighting or checking papers): the levers stay where they were, the fire burns slower and the
+  // safety valve holds the pressure under the red, so an empty cab coasts and slows but never bursts. Back in the cab, it is all yours.
+  hold: { burn: 0.5, cap: 0.86, vent: 0.08 },
+  // x fire burn; pressure the valve holds it under; pressure/s it lets off above that
+  // A crew run where nobody is connected (the lone player dropped): throttle shut, the brake eased on to this, the train waits stopped.
+  unmanned: { brake: 0.45 }
 };
 var ENGINE = {
   // Pulling: accel = throttle * pull(pressure) * min(maxAccel, power / speed).
@@ -542,8 +551,8 @@ var HAZARDS = {
   // the brake bites 15% less (the warning distances allow for it)
   snow: { brake: 0.88 },
   // snow (weather 3, Phase 16c): the brake bites 12% less, roofs are icy (ICE)
-  ice: { traction: 0.3, shove: 1.3, ai: 0.7 },
-  // roof walking traction x, shove knock x, the AI's roof walking speed x
+  ice: { traction: 0.3, shove: 1.3 },
+  // roof walking traction x, shove knock x
   uncoupler: { ride: 7, pull: 10, grace: 0.6, share: 0.5, refundCap: 60, fine: 30, total: 90, reward: 5, hows: ["shot", "roped", "shoved"] },
   dynamite: { ride: 6, radius: 35, trigger: 12, brakeDecel: 1, margin: 1.4, near: 60, min: 220, max: 480, fuseMin: 9, fuseMax: 30, finePct: 0.08, fineCap: 45, stop: 3, pressure: 0.12, reward: 5, shootRange: 230, spook: 0.5, hows: ["bundle", "down"] },
   herd: { cows: [4, 8], min: 180, max: 420, whistle: [100, 320], scatter: 3, wait: 4, finePct: 0.05, fineCap: 20, stop: 2.5, pressure: 0.04, hitSpeed: 2, timeout: 60 },
@@ -709,6 +718,23 @@ var ECONOMY = {
   // a run's reputation change starts at 0 (the save keeps the running total)
   split: { team: 0.7, personal: 0.3 }
 };
+var CREW_SIZE = {
+  pot: [1, 1, 2.3, 3.9],
+  // x fares and completion bonus
+  bounty: [1, 1, 1.5, 1.9],
+  // x bounties, bandit drops and rewards (boss, gold cargo, a foiled special bandit)
+  riders: [null, [2, 3], [2, 4], [2, 6]],
+  // riders per bandit attack (ATTACKS.riders for a full crew)
+  outlaws: [null, [1, 2], [2, 3], [2, 4]],
+  // outlaws waiting at a stop (OUTLAWS.perStation for a full crew)
+  accomplice: [1, 0.5, 0.75, 1],
+  // x OUTLAWS.accomplice
+  bossHp: [1, 0.5, 0.75, 1],
+  // x BOSS.hp
+  solo: { float: 1.5, robbery: 0.6, tow: 0.8 }
+  // x the route's float, the robbery share, the tow share
+};
+var crewOf = (n) => Math.max(1, Math.min(3, n | 0 || 1));
 var RUN = {
   startDelay: 0,
   // s
@@ -954,40 +980,6 @@ var CREW = {
   rescue: { after: 1.5, again: 20, gap: 4 }
   // s a faller must lie before a rope counts; s before the same seat can be 'rescued' again; s between one rescuer's ropes
 };
-var AI = {
-  thinkHz: 4,
-  // decisions per second (the walker moves every frame / sim tick; thinking is cheap and rare)
-  level: "steady",
-  // 'rookie' | 'steady' | 'veteran' (dev override: ?aiLevel=)
-  levels: {
-    rookie: { cruise: 11, stopErr: 5.5, shovelEvery: 3.2, clean: 0.35, doorMiss: 0.14, react: [1.6, 3], detect: 0.5, wrong: 0.4, inspect: [6, 10], aim: 0.16, shotGap: [0.8, 1.4], hammerMiss: 0.3, rescue: [2.6, 4.2], buyAt: 0.55, hzMiss: 0.3, hzWalk: [7, 11], brakeAt: 0.5, limOff: 1.1, race: 1 },
-    steady: { cruise: 13.5, stopErr: 3.6, shovelEvery: 2.5, clean: 0.55, doorMiss: 0.07, react: [1, 2.2], detect: 0.72, wrong: 0.2, inspect: [4.5, 8], aim: 0.28, shotGap: [0.6, 1.1], hammerMiss: 0.18, rescue: [2.2, 3.6], buyAt: 0.8, hzMiss: 0.15, hzWalk: [5, 9], brakeAt: 0.7, limOff: 0.1, race: 1.12 },
-    veteran: { cruise: 15, stopErr: 2.2, shovelEvery: 2.2, clean: 0.75, doorMiss: 0.03, react: [0.6, 1.4], detect: 0.88, wrong: 0.08, inspect: [3.5, 6], aim: 0.42, shotGap: [0.45, 0.85], hammerMiss: 0.08, rescue: [2, 3], buyAt: 0.9, hzMiss: 0.05, hzWalk: [4, 7], brakeAt: 0.9, limOff: -0.5, race: 1.2 }
-  },
-  hitsPerDown: 2,
-  // hits that drop one rider
-  brakePlan: 0.55,
-  // m/s^2 the AI plans its stop with (as the dev autopilot)
-  lease: 6,
-  // s a human who touched a job's controls still counts as holding that job
-  hold: 5,
-  // s an AI keeps a job before another one may take it
-  idleBack: 8,
-  // s a job that no human holds must wait before an AI takes it back
-  dwell: { min: 12, max: 45 },
-  // s at a platform: the AI engineer leaves after min once the station job is done, after max whatever
-  pay: { returnShare: 0.5 },
-  // share of an AI seat's computed pay that goes back to the humans; the rest is wages (never paid to an account)
-  sound: { max: 2, every: 0.15 },
-  // AI-sourced voices alive at once; s between two sounds of one kind
-  body: { speed: 2.5, ladder: 1.6 },
-  // m/s walking along the car-space path, climbing
-  personas: [
-    { name: "Dusty", tint: "#c9a27a" },
-    { name: "Mabel", tint: "#b97a8a" },
-    { name: "Hank", tint: "#7a9ab9" }
-  ]
-};
 
 // src/train/engine.js
 var Z = BOILER.zones;
@@ -1035,6 +1027,8 @@ function createEngineSim(opts = {}) {
     brake: 1,
     brakeScale: 1,
     // Phase 15: rain makes the brake bite less (HAZARDS.rain.brake)
+    hold: false,
+    // nobody in the cab (BOILER.hold): slower burn, the safety valve keeps it out of the red
     brakeForce: 1,
     // lags behind the lever
     doorOpen: false,
@@ -1139,7 +1133,7 @@ function createEngineSim(opts = {}) {
       }
     }
     const hot = sim.pressure >= Z.green;
-    sim.fire = Math.max(0, sim.fire - B.burn * (0.25 + sim.heat) * (hot ? B.hotBurn : 1) * dt);
+    sim.fire = Math.max(0, sim.fire - B.burn * (0.25 + sim.heat) * (hot ? B.hotBurn : 1) * (sim.hold ? B.hold.burn : 1) * dt);
     let heatTarget = Math.min(1, sim.fire * B.fireToHeat);
     if (sim.doorOpen) heatTarget *= B.doorCool;
     sim.heat += (heatTarget - sim.heat) * (1 - Math.exp(-dt / B.heatEase));
@@ -1152,6 +1146,7 @@ function createEngineSim(opts = {}) {
     dp -= B.idleLoss + B.steamUse * use;
     if (sim.doorOpen) dp -= B.doorLoss * (0.3 + sim.heat);
     if (sim.pressure >= Z.hot) dp -= B.safetyVent;
+    if (sim.hold && sim.pressure > B.hold.cap) dp = Math.min(dp, -B.hold.vent);
     sim.water = Math.max(0, sim.water - B.waterUse * use * dt);
     if (sim.valveOpen && sim.tank > 0 && sim.water < 1) {
       const add = Math.min(B.injectorRate * dt, 1 - sim.water, sim.tank / B.tankPerBoiler);
@@ -1230,20 +1225,25 @@ function tenderShovels(route, upgraded) {
 // src/run/economy.js
 var clamp2 = (v, a, b) => Math.max(a, Math.min(b, v));
 var KINDS = ["fares", "bounties", "bandits", "wrongArrest", "robbed", "leftBehind", "tow", "coal", "water", "shed", "blast", "herd", "limit", "rival"];
-function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.random, players = 1 } = {}) {
+function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.random, players = 1, crew = 1 } = {}) {
   const ledger = {};
   const tally = new Float64Array(Math.max(1, players));
   const counts = { fares: 0, bounties: 0, bandits: 0, wrongArrest: 0, robbed: 0, leftBehind: 0, loans: 0, tows: 0, shed: 0, blast: 0, herd: 0, limit: 0, rival: 0, bridges: 0, bridgesClean: 0, boss: 0 };
   const marks = new Int32Array(Math.max(1, players));
-  const s = { cash: 0, loan: 0, rep: 0, time: 0 };
+  const s = { cash: 0, loan: 0, rep: 0, time: 0, float: 0 };
   const listeners = [];
   let perShovel = route.coalPerLeg / route.shovelsPerLeg;
+  let size = crewOf(crew);
+  const solo = () => size === 1;
+  const pot = () => CREW_SIZE.pot[size];
+  const earn = () => CREW_SIZE.bounty[size];
+  const floatOf = () => Math.round(route.float * (solo() ? CREW_SIZE.solo.float : 1));
   function reset() {
     for (const k of KINDS) ledger[k] = 0;
     for (const k in counts) counts[k] = 0;
     tally.fill(0);
     marks.fill(0);
-    s.cash = route.float;
+    s.cash = s.float = floatOf();
     s.loan = 0;
     s.rep = cfg.reputation;
     s.time = 0;
@@ -1298,7 +1298,18 @@ function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.ra
     get rep() {
       return s.rep;
     },
-    fare: (n = 1) => (counts.fares += n, gain("fares", route.fare * n)),
+    // Players riding (1-3). Set before reset() for a new run (the float depends on it); mid-run it changes what money moves next.
+    get crew() {
+      return size;
+    },
+    setCrew(n) {
+      size = crewOf(n);
+      if (KINDS.every((k) => !ledger[k])) s.cash = s.float = floatOf();
+    },
+    get pot() {
+      return pot();
+    },
+    fare: (n = 1) => (counts.fares += n, gain("fares", route.fare * n * pot())),
     // Phase 17a: a Ledger entry earned by `player` (bit of shared/daily.js KINDS).
     mark(player, bit) {
       if (player >= 0 && player < marks.length && bit >= 0 && bit < 15) marks[player] |= 1 << bit;
@@ -1313,7 +1324,7 @@ function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.ra
       counts.bounties++;
       if (bit >= 0) this.mark(player, bit);
       const t = route.bountyTiers;
-      return gain("bounties", t[clamp2(Math.round(tier), 0, t.length - 1)], player);
+      return gain("bounties", t[clamp2(Math.round(tier), 0, t.length - 1)] * earn(), player);
     },
     // Personal-bonus points that are not money (Smooth Stop, green time, clean shovels, rescues).
     credit(player, points) {
@@ -1321,7 +1332,7 @@ function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.ra
     },
     banditDown(player = 0) {
       counts.bandits++;
-      return gain("bandits", route.banditDrop ?? cfg.banditDrop, player);
+      return gain("bandits", (route.banditDrop ?? cfg.banditDrop) * earn(), player);
     },
     wrongArrest() {
       counts.wrongArrest++;
@@ -1331,7 +1342,7 @@ function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.ra
     robbed() {
       counts.robbed++;
       const [lo, hi] = cfg.penalty.robbery;
-      return take("robbed", s.cash * (lo + random() * (hi - lo)));
+      return take("robbed", s.cash * (lo + random() * (hi - lo)) * (solo() ? CREW_SIZE.solo.robbery : 1));
     },
     // Phase 15: a bounded loss from a special bandit or an event ('shed' | 'blast' | 'herd'): what the box can cover, never below $0.
     fine(kind, amount) {
@@ -1340,7 +1351,7 @@ function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.ra
     },
     // Phase 15: a reward for foiling one (money only); it counts toward the player's personal share like a bounty.
     saved(amount, player = 0) {
-      return gain("bandits", amount, player);
+      return gain("bandits", amount * earn(), player);
     },
     leftBehind() {
       counts.leftBehind++;
@@ -1382,16 +1393,16 @@ function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.ra
     tow() {
       counts.tows++;
       s.rep += cfg.tow.rep;
-      return take("tow", Math.max(cfg.tow.min, Math.round(s.cash * cfg.tow.share)));
+      return take("tow", this.towCost());
     },
-    towCost: () => Math.min(s.cash, Math.max(cfg.tow.min, Math.round(s.cash * cfg.tow.share))),
+    towCost: () => Math.min(s.cash, Math.max(cfg.tow.min, Math.round(s.cash * cfg.tow.share * (solo() ? CREW_SIZE.solo.tow : 1)))),
     // The books at the end of the run -> the saveable result.
     // seatIds: the seats the payout is split between (co-op: those who rode; default every tally slot).
     // weights: each seat's share of the TEAM pool (default equal): a player who joined at a later stop earns less of it.
     result({ aboard = 0, time = s.time, legs = route.legs, seatIds = null, weights = null } = {}) {
       const fullness = clamp2(aboard / route.fullAt, 0, 1);
       const share = clamp2((fullness - 0.5) / 0.5, 0, 1);
-      const bonus = Math.round(route.bonus * share);
+      const bonus = Math.round(route.bonus * share * pot());
       const repay = Math.ceil(s.loan * (1 + cfg.loan.interest) - 1e-9);
       const gross = s.cash + bonus;
       const net = Math.max(0, gross - repay);
@@ -1421,7 +1432,9 @@ function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.ra
         routeName: route.name,
         legs,
         time: Math.round(time),
-        float: route.float,
+        float: s.float,
+        crew: size,
+        pot: pot(),
         ledger: { ...ledger },
         counts: { ...counts },
         bonus: { amount: bonus, fullness, share, aboard, fullAt: route.fullAt },
@@ -1451,541 +1464,6 @@ function heightAt(s) {
 }
 function gradeAt(s) {
   return (heightAt(s + 1) - heightAt(s - 1)) / 2;
-}
-
-// src/shared/crewAi.js
-var JOB = { none: 0, engine: 1, station: 2, defence: 3 };
-var ACT = { idle: 0, shovel: 1, lever: 2, hammer: 3, aim: 4, point: 5, rope: 6 };
-var ACT_TIME = [0, 0.9, 0.5, 0.45, 0.35, 1.2, 1.5];
-function newView() {
-  return {
-    t: 0,
-    speed: 0,
-    pressure: 0,
-    fire: 0,
-    water: 0,
-    tank: 0,
-    coal: 0,
-    maxCoal: 1,
-    door: false,
-    valve: false,
-    burst: false,
-    patch: null,
-    offset: -999,
-    stopped: false,
-    stopIndex: 0,
-    legsDone: 0,
-    legs: 1,
-    running: false,
-    tow: false,
-    atStop: false,
-    outlaws: -1,
-    arrested: 0,
-    wrong: 0,
-    waiting: 0,
-    // solo: passengers still on the platform to board (the engineer does not pull out on them)
-    attackOn: false,
-    attackId: 0,
-    attackRiders: 0,
-    attackDowns: 0,
-    bossPhase: 0,
-    // Phase 16c: 0 no boss, 1 escorts, 2 duel, 3 finish (the AI shoots him in 2 and 3, but never lands the last point)
-    // Phase 15: what a human sees of a special bandit or event (the HUD cue, the chip's metres, the sky): kind 0 none 1 uncoupler 2 dynamite 3 herd 4 sand
-    hzKind: 0,
-    hzId: 0,
-    hzT: 0,
-    hzPlanted: false,
-    hzDist: -1,
-    wx: 0,
-    ice: 0,
-    // Phase 16b: the bridge speed limit as a human reads it off the sign: metres to its start (1e9 = no sign in view), to its end, the limit (m/s)
-    limDist: 1e9,
-    limEnd: -1,
-    limSpeed: 0,
-    fallen: 0,
-    // bit per seat lying off the train
-    held: [false, false, false, false],
-    // [_, engine, station, defence]: a human holds the job
-    humans: 0
-  };
-}
-function createCrewAi({ gate, rand = Math.random, level = AI.level, seats = 3 } = {}) {
-  let L = AI.levels[level] ?? AI.levels.steady;
-  const v = newView();
-  const brains = [];
-  const shared = { stationDone: -1 };
-  const urg = new Float64Array(4);
-  let acc = 0;
-  let now = 0;
-  let thinkMs = 0;
-  let thinks = 0;
-  const rr = (a, b) => a + rand() * (b - a);
-  const gauss = () => {
-    let u = 0;
-    while (u === 0) u = rand();
-    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rand());
-  };
-  const M = {
-    throttle: { c: "throttle", v: 0 },
-    brake: { c: "brake", v: 0 },
-    door: { c: "door", on: false },
-    valve: { c: "valve", on: false },
-    whistle: { c: "whistle", on: false },
-    shovel: { c: "shovel", clean: false },
-    hammer: { c: "hammer", seam: 0 },
-    buyCoal: { c: "buyCoal" },
-    loan: { c: "loan" },
-    fire: { c: "fire", gun: "revolver" },
-    down: { c: "down" },
-    bossHit: { c: "bossHit", part: "rider", w: 1 },
-    arrestOk: { c: "arrest", ok: true },
-    arrestBad: { c: "arrest", ok: false },
-    rescue: { c: "rescue", seat: 0 },
-    counter: { c: "counter", id: 0, how: "shot" }
-  };
-  function make(seat) {
-    return {
-      seat,
-      on: false,
-      job: 0,
-      since: 0,
-      readyAt: 0,
-      act: 0,
-      actUntil: 0,
-      // engine
-      fix: 0,
-      lastThr: 9,
-      lastBrk: 9,
-      err: 0,
-      late: false,
-      errStop: -1,
-      leaving: false,
-      shovelAt: 0,
-      doorShutAt: 0,
-      hammerAt: 0,
-      whistleStop: -1,
-      whistleOff: 0,
-      boughtLeg: -1,
-      dwellFrom: -1,
-      dwellStop: -1,
-      venting: false,
-      // station
-      stopLeg: -1,
-      nextAt: 0,
-      idx: 0,
-      missed: 0,
-      wrongAt: -1,
-      wrongDone: true,
-      manifestWait: 0,
-      // defence
-      attackId: -1,
-      engageAt: 0,
-      shotAt: 0,
-      reloadUntil: 0,
-      shots: 0,
-      hits: 0,
-      // events (Phase 15)
-      hzSeen: -1,
-      hzBlind: false,
-      hzReactAt: 0,
-      hzWhistled: -1,
-      hzWalkAt: 0,
-      hzDone: -1,
-      hzErr: 0,
-      // rescue
-      rescueAt: -1,
-      rescueSeat: -1,
-      nextRope: 0
-    };
-  }
-  for (let i = 0; i < seats; i++) brains.push(make(i));
-  const act = (b, a) => {
-    b.act = a;
-    b.actUntil = now + ACT_TIME[a];
-  };
-  const send = (b, msg) => gate.command(b.seat, msg);
-  function assign() {
-    urg[1] = v.running && !v.tow ? v.stopped ? 1 : 2 : 0;
-    urg[2] = v.running && v.stopped && v.legsDone < v.legs && shared.stationDone !== v.legsDone ? 2.5 : 0;
-    urg[3] = v.attackOn && (v.attackDowns < v.attackRiders || v.bossPhase >= 2) ? 4 : v.hzKind === 1 ? 4.5 : v.hzKind === 2 && v.hzPlanted && v.hzDist > 0 && v.hzDist < 125 ? 3 : 0;
-    for (const b of brains) {
-      if (!b.on || !b.job) continue;
-      if (v.held[b.job] || urg[b.job] <= 0 && now - b.since >= AI.hold) b.job = 0;
-    }
-    for (let pass = 0; pass < 3; pass++) {
-      let best = 0;
-      for (let j = 1; j <= 3; j++) {
-        if (urg[j] <= 0 || v.held[j] || brains.some((b) => b.on && b.job === j)) continue;
-        if (!best || urg[j] > urg[best]) best = j;
-      }
-      if (!best) break;
-      let pick = null;
-      let low = urg[best];
-      for (const b of brains) {
-        if (!b.on) continue;
-        if (b.job === 0) {
-          pick = b;
-          low = -1;
-          break;
-        }
-        const u = urg[b.job];
-        if (u < low && now - b.since >= AI.hold) pick = b, low = u;
-      }
-      if (!pick) break;
-      pick.job = best;
-      pick.since = now;
-      pick.readyAt = now + rr(L.react[0], L.react[1]);
-      pick.lastThr = pick.lastBrk = 9;
-    }
-  }
-  function engine(b) {
-    if (v.burst) return patch(b);
-    const dist = -v.offset + b.err;
-    if (v.stopIndex !== b.errStop) {
-      b.errStop = v.stopIndex;
-      b.err = gauss() * L.stopErr;
-      b.late = rand() < (L.late ?? 0.06);
-      b.leaving = false;
-      b.dwellStop = -1;
-    }
-    if (v.stopped && v.running) {
-      if (b.dwellStop !== v.stopIndex) {
-        b.dwellStop = v.stopIndex;
-        b.dwellFrom = now;
-      }
-      lever(b, 0, 1);
-      if (b.boughtLeg !== v.legsDone && v.atStop) {
-        b.boughtLeg = v.legsDone;
-        if (v.coal < v.maxCoal * L.buyAt) {
-          if (!send(b, M.buyCoal) && v.coal < v.maxCoal * 0.2) send(b, M.loan);
-        }
-      }
-      const waited = now - b.dwellFrom;
-      const done = v.outlaws >= 0 && v.arrested >= v.outlaws || shared.stationDone === v.legsDone || v.held[2] === false && v.outlaws === 0;
-      if (waited >= AI.dwell.max || waited >= AI.dwell.min && done && v.waiting === 0) b.leaving = true;
-      fireAndWater(b);
-      if (!b.leaving) return;
-    }
-    if (!b.leaving && v.offset > 40) b.leaving = true;
-    if (b.leaving && v.offset > 8 && v.stopIndex !== b.errStop) b.leaving = false;
-    if (dist < 250 && dist > 120 && b.whistleStop !== v.stopIndex && !b.leaving) {
-      b.whistleStop = v.stopIndex;
-      M.whistle.on = true;
-      send(b, M.whistle);
-      b.whistleOff = now + 1.1;
-    }
-    if (b.whistleOff && now >= b.whistleOff) {
-      b.whistleOff = 0;
-      M.whistle.on = false;
-      send(b, M.whistle);
-    }
-    const cruise = L.cruise * (v.hzKind === 5 ? L.race : 1);
-    const plan = b.late ? 0.95 : AI.brakePlan;
-    let target;
-    if (b.leaving) target = cruise;
-    else if (dist > 0) target = Math.min(cruise, Math.sqrt(2 * plan * Math.max(0, dist - 0.6)));
-    else target = 0;
-    const hzCap = hazardBrake(b);
-    if (hzCap < target) target = hzCap;
-    const limCap = limitCap(b);
-    if (limCap < target) target = limCap;
-    let thr;
-    let brk;
-    if (!b.leaving && v.speed < 0.6 && !v.stopped && Math.abs(v.offset) < 40 && Math.abs(v.offset) > STATION.boardWindow - 2) b.fix = v.offset > 0 ? -1 : 1;
-    else if (b.fix && Math.abs(v.offset) < 3) b.fix = 0;
-    if (!b.leaving && b.fix) {
-      thr = b.fix < 0 ? -0.3 : 0.3;
-      brk = 0;
-    } else if (v.speed < target - 0.5) {
-      thr = v.pressure < 0.42 && v.speed < 3 ? 0 : v.pressure < 0.55 ? 1 : 0.8;
-      brk = 0;
-    } else if (v.speed > target + 0.3) {
-      thr = 0;
-      brk = Math.min(1, (v.speed - target) * 0.5 + (target < 3 ? 0.4 : 0.1));
-    } else {
-      thr = 0.25;
-      brk = 0;
-    }
-    lever(b, thr, brk);
-    fireAndWater(b);
-  }
-  function hazardBrake(b) {
-    if (v.hzId === 0 || v.hzKind !== 2 && v.hzKind !== 3) {
-      if (b.hzSeen >= 0 && v.hzId === 0) b.hzSeen = -1;
-      return 99;
-    }
-    if (b.hzSeen !== v.hzId) {
-      b.hzSeen = v.hzId;
-      b.hzBlind = rand() < L.hzMiss;
-      b.hzReactAt = now + rr(L.react[0], L.react[1]);
-      b.hzErr = gauss() * L.stopErr * (v.wx === 3 ? 2 : 1);
-    }
-    if (b.hzBlind || now < b.hzReactAt || v.hzKind === 2 && !v.hzPlanted) return 99;
-    if (v.hzKind === 3 && v.hzDist > 100 && v.hzDist < 320 && b.hzWhistled !== v.hzId && rand() < L.detect) {
-      b.hzWhistled = v.hzId;
-      M.whistle.on = true;
-      send(b, M.whistle);
-      b.whistleOff = now + 0.9;
-    }
-    const d = v.hzDist - (v.hzKind === 2 ? 60 : 30) + b.hzErr;
-    return d > 0 ? Math.max(0, Math.sqrt(2 * AI.brakePlan * L.brakeAt * d)) : 0;
-  }
-  function limitCap(b) {
-    if (v.limSpeed <= 0) return 99;
-    if (b.limFor !== v.limSpeed) {
-      b.limFor = v.limSpeed;
-      b.limErr = L.limOff + gauss() * 0.25;
-    }
-    const lim = v.limSpeed + b.limErr;
-    if (v.limDist <= 0) return v.limEnd > 0 ? lim : 99;
-    if (v.limDist >= 1e8) return 99;
-    return Math.sqrt(lim * lim + 2 * AI.brakePlan * L.brakeAt * Math.max(0, v.limDist - 8));
-  }
-  function lever(b, thr, brk) {
-    if (Math.abs(thr - b.lastThr) > 0.04) {
-      M.throttle.v = thr;
-      if (send(b, M.throttle)) b.lastThr = thr;
-      act(b, ACT.lever);
-    }
-    if (Math.abs(brk - b.lastBrk) > 0.06) {
-      M.brake.v = brk;
-      if (send(b, M.brake)) b.lastBrk = brk;
-      act(b, ACT.lever);
-    }
-  }
-  function setDoor(b, on) {
-    if (v.door === on) return;
-    M.door.on = on;
-    send(b, M.door);
-    act(b, ACT.lever);
-  }
-  function valveDoor(b, vent) {
-    const wantValve = v.valve ? v.water < 0.9 && v.tank > 0.02 : v.water < 0.55 && v.tank > 0.05;
-    if (wantValve !== v.valve) {
-      M.valve.on = wantValve;
-      send(b, M.valve);
-      act(b, ACT.lever);
-    }
-    const hot = v.pressure > 0.86 || v.door && v.pressure > 0.8;
-    setDoor(b, vent || hot || now < b.doorShutAt);
-  }
-  function fireAndWater(b) {
-    const feed = v.fire < 0.4 && v.coal > 0 && v.pressure < 0.75;
-    if (feed && now >= b.shovelAt) {
-      if (!v.door && rand() >= L.doorMiss) {
-        setDoor(b, true);
-        b.doorShutAt = now + 1.2;
-        return valveDoor(b, true);
-      }
-      M.shovel.clean = rand() < L.clean;
-      send(b, M.shovel);
-      act(b, ACT.shovel);
-      b.shovelAt = now + L.shovelEvery * rr(0.85, 1.25);
-      b.doorShutAt = now + 0.9;
-    }
-    valveDoor(b, false);
-  }
-  function patch(b) {
-    lever(b, 0, 1);
-    const p = v.patch;
-    if (!p || now < b.hammerAt) return;
-    b.hammerAt = now + rr(0.42, 0.7);
-    let i = -1;
-    for (let k = 0; k < p.length; k++) if (p[k] > 0) i = k, k = p.length;
-    if (i < 0) return;
-    if (rand() < L.hammerMiss) i = Math.min(p.length - 1, Math.floor(rand() * p.length));
-    M.hammer.seam = i;
-    send(b, M.hammer);
-    act(b, ACT.hammer);
-  }
-  function station(b) {
-    if (b.stopLeg !== v.legsDone) {
-      b.stopLeg = v.legsDone;
-      b.idx = 0;
-      b.missed = 0;
-      b.manifestWait = 0;
-      b.nextAt = now + rr(2.5, 4);
-      b.wrongDone = rand() >= L.wrong;
-      b.wrongAt = -1;
-    }
-    if (now < b.nextAt || now < b.readyAt) return;
-    if (v.outlaws < 0) {
-      b.manifestWait += 0.25;
-      if (b.manifestWait > 8) shared.stationDone = v.legsDone;
-      return;
-    }
-    if (b.wrongAt < 0) b.wrongAt = Math.floor(rand() * (v.outlaws + 1));
-    if (!b.wrongDone && b.idx + b.missed === b.wrongAt) {
-      b.wrongDone = true;
-      send(b, M.arrestBad);
-      act(b, ACT.point);
-      b.nextAt = now + rr(L.inspect[0], L.inspect[1]);
-      return;
-    }
-    if (b.idx + b.missed >= v.outlaws) {
-      if (b.wrongDone) shared.stationDone = v.legsDone;
-      else b.wrongAt = b.idx + b.missed;
-      return;
-    }
-    if (rand() < L.detect) {
-      send(b, M.arrestOk);
-      b.idx++;
-    } else b.missed++;
-    act(b, ACT.point);
-    b.nextAt = now + rr(L.inspect[0], L.inspect[1]);
-  }
-  function defenceHazard(b) {
-    if (b.hzDone === v.hzId) return;
-    if (b.hzSeen !== -2 - v.hzId) {
-      b.hzSeen = -2 - v.hzId;
-      b.hzWalkAt = now + rr(L.hzWalk[0], L.hzWalk[1]);
-      b.shots = 0;
-      b.hits = 0;
-      b.reloadUntil = 0;
-    }
-    if (now < b.hzWalkAt || now < b.shotAt || now < b.reloadUntil) return;
-    if (!send(b, M.fire)) return;
-    act(b, ACT.aim);
-    b.shotAt = now + rr(L.shotGap[0], L.shotGap[1]);
-    if (++b.shots % WEAPONS.revolver.rounds === 0) b.reloadUntil = now + WEAPONS.revolver.reloadTime + 0.4;
-    if (rand() < L.aim * (v.hzKind === 2 ? 0.5 : 1) && ++b.hits >= AI.hitsPerDown) {
-      b.hits = 0;
-      M.counter.id = v.hzId;
-      M.counter.how = v.hzKind === 2 ? "bundle" : "shot";
-      if (send(b, M.counter)) b.hzDone = v.hzId;
-    }
-  }
-  function defence(b) {
-    if (!v.attackOn && (v.hzKind === 1 || v.hzKind === 2 && v.hzPlanted)) return defenceHazard(b);
-    if (!v.attackOn) {
-      b.attackId = -1;
-      return;
-    }
-    if (b.attackId !== v.attackId) {
-      b.attackId = v.attackId;
-      b.engageAt = now + rr(2, 5) + rr(L.react[0], L.react[1]);
-      b.shots = 0;
-      b.hits = 0;
-      b.reloadUntil = 0;
-    }
-    if (now < b.engageAt || now < b.shotAt || now < b.reloadUntil || v.attackDowns >= v.attackRiders && v.bossPhase < 2) return;
-    if (!send(b, M.fire)) return;
-    act(b, ACT.aim);
-    b.shotAt = now + rr(L.shotGap[0], L.shotGap[1]);
-    if (++b.shots % WEAPONS.revolver.rounds === 0) b.reloadUntil = now + WEAPONS.revolver.reloadTime + 0.4;
-    if (v.bossPhase >= 2) {
-      if (rand() < L.aim * 0.5) send(b, M.bossHit);
-    } else if (rand() < L.aim && ++b.hits >= AI.hitsPerDown) {
-      b.hits = 0;
-      send(b, M.down);
-    }
-  }
-  function rescue(b) {
-    let seat = -1;
-    for (let s = 0; s < seats; s++) if (s !== b.seat && v.fallen & 1 << s) seat = s;
-    if (seat < 0) {
-      b.rescueAt = -1;
-      return;
-    }
-    if (b.rescueSeat !== seat || b.rescueAt < 0) {
-      b.rescueSeat = seat;
-      b.rescueAt = now + rr(L.rescue[0], L.rescue[1]);
-    }
-    if (now < b.rescueAt || now < b.nextRope) return;
-    M.rescue.seat = seat;
-    if (send(b, M.rescue)) {
-      act(b, ACT.rope);
-      b.nextRope = now + CREW.rescue.gap + 0.5;
-    }
-  }
-  function think(dt) {
-    acc += dt;
-    const step = 1 / AI.thinkHz;
-    if (acc < step) return false;
-    acc = Math.min(acc - step, step);
-    now += step;
-    const t0 = typeof performance !== "undefined" ? performance.now() : 0;
-    gate.fillView(v);
-    now = v.t;
-    assign();
-    for (const b of brains) {
-      if (!b.on) continue;
-      if (now >= b.readyAt) {
-        if (b.job === JOB.engine) engine(b);
-        else if (b.job === JOB.station) station(b);
-        else if (b.job === JOB.defence) defence(b);
-        if (b.job !== JOB.engine) rescue(b);
-      }
-      if (b.act && now >= b.actUntil) b.act = 0;
-    }
-    if (t0) {
-      thinkMs += performance.now() - t0;
-      thinks++;
-    }
-    return true;
-  }
-  return {
-    think,
-    brain: (seat) => brains[seat],
-    // The station job of this stop is finished (every outlaw looked for).
-    stationDone: () => shared.stationDone === v.legsDone,
-    view: v,
-    // Seat i is (or is no longer) played by the AI. Taking a seat from a human starts it idle.
-    enable(seat, on) {
-      const b = brains[seat];
-      if (!b || b.on === on) return;
-      b.on = on;
-      b.job = 0;
-      b.act = 0;
-      b.readyAt = now + (on ? rr(L.react[0], L.react[1]) : 0);
-      b.lastThr = b.lastBrk = 9;
-      b.rescueAt = -1;
-    },
-    setLevel(name) {
-      if (AI.levels[name]) L = AI.levels[name];
-    },
-    get level() {
-      return L;
-    },
-    stats: () => ({ thinks, ms: thinkMs, perThink: thinks ? thinkMs / thinks : 0 }),
-    resetStats() {
-      thinks = 0;
-      thinkMs = 0;
-    },
-    // A new stop / run: the brains forget their per-stop notes.
-    reset() {
-      shared.stationDone = -1;
-      for (let i = 0; i < brains.length; i++) {
-        const on = brains[i].on;
-        brains[i] = make(i);
-        brains[i].on = on;
-      }
-    }
-  };
-}
-function settleAi(result, aiIds, returnShare = AI.pay.returnShare) {
-  const ai = new Set(aiIds);
-  const humans = result.players.filter((p) => !ai.has(p.id));
-  let pool = 0;
-  let wages = 0;
-  for (const p of result.players) {
-    if (!ai.has(p.id)) continue;
-    p.ai = true;
-    const back = Math.round(p.total * returnShare);
-    pool += back;
-    wages += p.total - back;
-  }
-  if (humans.length && pool > 0) {
-    const each = Math.floor(pool / humans.length);
-    humans.forEach((h, i) => {
-      const x = i === 0 ? pool - each * (humans.length - 1) : each;
-      h.personal += x;
-      h.total += x;
-      h.bonusFromAi = x;
-    });
-  } else wages += pool;
-  result.aiPay = { returned: humans.length ? pool : 0, wages };
-  return result;
 }
 
 // src/shared/hazards.js
@@ -2431,10 +1909,11 @@ function createBoss({ route, rand = Math.random, host, enabled = true }) {
     start() {
       st.on = true;
       st.id = ++serial;
-      st.max = st.hp = BOSS.hp[rid] ?? 30;
+      const n = crewOf(host.crew?.() ?? 3);
+      st.max = st.hp = Math.max(4, Math.round((BOSS.hp[rid] ?? 30) * CREW_SIZE.bossHp[n]));
       st.phase = 0;
       st.t = 0;
-      st.escorts = BOSS.escorts[rid] ?? 4;
+      st.escorts = Math.min(BOSS.escorts[rid] ?? 4, CREW_SIZE.riders[n][1]);
       st.escortsDown = 0;
       st.gang = Math.floor(rand() * BOSS.names.length);
       st.boss = Math.floor(rand() * BOSS.bosses.length);
@@ -2504,8 +1983,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
   });
   const sim = engine.sim;
   const maxCoal = sim.coal;
-  const POOL = seatsMax;
-  const economy = createEconomy({ route, players: seatsMax + 1, random: rand });
+  const economy = createEconomy({ route, players: seatsMax, random: rand, crew: 1 });
   const train = { s: startS, speed: 0, accel: 0 };
   const tow = { on: false, target: 0 };
   const events = [];
@@ -2521,14 +1999,12 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
   const rescued = new Uint8Array(seatsMax);
   const onGround = new Uint8Array(seatsMax);
   const lastRope = new Float64Array(seatsMax).fill(-1e9);
-  const aiRun = new Uint8Array(seatsMax);
-  const aiOwn = new Uint8Array(seatsMax);
-  const handoff = new Uint8Array(seatsMax);
-  const declared = new Int8Array(seatsMax);
-  const lastStation = new Float64Array(seatsMax).fill(-1e9);
-  const lastDefence = new Float64Array(seatsMax).fill(-1e9);
-  let poolWeight = 0;
-  const payee = (s) => handoff[s] ? POOL : s;
+  const present = new Uint8Array(seatsMax);
+  const connected = new Uint8Array(seatsMax);
+  const carOf = new Int16Array(seatsMax).fill(-1);
+  let crewSize = 1;
+  let unmanned = false;
+  const payee = (s) => s;
   const claims = /* @__PURE__ */ new Map();
   let lastDenied = -1;
   let t = 0;
@@ -2587,19 +2063,13 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
   }
   function finish() {
     run.state = "payout";
-    const ids = [...seated].sort((a, b) => a - b);
-    const aiIds = ids.filter((i) => aiOwn[i]);
-    if (economy.tally[POOL] > 0 || poolWeight > 0) {
-      ids.push(POOL);
-      aiIds.push(POOL);
-    }
+    const ids = [...seated].filter((i) => present[i]).sort((a, b) => a - b);
     if (feat.gold && !carShed) {
       const pay = RUNMODS.gold.pay[route.id] ?? 0;
       economy.saved(pay, 0);
       emit("gold", { amount: pay });
     }
-    run.result = economy.result({ aboard: run.aboard, time: run.time, legs: R.legs, seatIds: ids.length ? ids : [0], weights: (ids.length ? ids : [0]).map((i) => (i === POOL ? poolWeight : R.legs - joinLeg[i]) / R.legs) });
-    if (aiIds.length) settleAi(run.result, aiIds);
+    run.result = economy.result({ aboard: run.aboard, time: run.time, legs: R.legs, seatIds: ids.length ? ids : [0], weights: (ids.length ? ids : [0]).map((i) => (R.legs - joinLeg[i]) / R.legs) });
     run.result.at = Date.now();
     emit("payout");
   }
@@ -2647,11 +2117,17 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
       emit,
       economy,
       payee: (s) => payee(s),
-      isHuman: (s) => !aiRun[s],
+      isHuman: (s) => !!present[s],
+      crew: () => crewSize,
       onEnd: (beaten) => endAttack(beaten)
     }
   });
-  function startAttack(riders = Math.round(rr(ATTACKS.riders[0] - 0.49, ATTACKS.riders[1] + 0.49)), isBoss = false) {
+  const ridersRoll = () => {
+    const [lo, hi] = CREW_SIZE.riders[crewSize];
+    return Math.round(rr(lo - 0.49, hi + 0.49));
+  };
+  function startAttack(riders = ridersRoll(), isBoss = false) {
+    if (isBoss) riders = Math.min(riders, CREW_SIZE.riders[crewSize][1]);
     const length = isBoss ? BOSS.length : rr(...ATTACKS.length);
     atk.active = { id: ++atk.id, riders, downs: 0, until: t + length + ATTACKS.warn[1], boss: isBoss };
     emit("attack", isBoss ? { id: atk.id, riders, length: Math.round(length), boss: 1 } : { id: atk.id, riders, length: Math.round(length) });
@@ -2671,7 +2147,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
       if (t >= atk.active.until) endAttack(false);
       return;
     }
-    if (atk.done >= atk.planned && !boss.want(run.time) || tow.on || st.stopped || Math.abs(train.speed) < ATTACKS.minSpeed) return;
+    if (atk.done >= atk.planned && !boss.want(run.time) || tow.on || st.stopped || unmanned || Math.abs(train.speed) < ATTACKS.minSpeed) return;
     if (hz.active || hz.quiet > 0) return;
     if (atk.rolled < ATTACKS.stationClear) return;
     if (Math.abs(st.s0 - cabS) < ATTACKS.stationClear) return;
@@ -2712,7 +2188,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
   sim.brakeScale = hz.rainBrake;
   const limits = createLimits({ features: feat, host: { emit, economy } });
   function hazardTick(dt, cabS) {
-    hzc.running = run.state === "running";
+    hzc.running = run.state === "running" && !unmanned;
     hzc.tow = tow.on;
     hzc.stopped = st.stopped;
     hzc.speed = Math.abs(train.speed);
@@ -2729,6 +2205,13 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
   }
   function step(dt) {
     t += dt;
+    let cab = false;
+    for (let i = 0; i < seatsMax; i++) if (connected[i] && carOf[i] === 0) cab = true;
+    sim.hold = !cab;
+    if (unmanned && run.state === "running") {
+      sim.throttleTarget = 0;
+      sim.brakeTarget = Math.max(sim.brakeTarget, BOILER.unmanned.brake);
+    }
     let a = engine.tick(dt, train.speed, gradeAt(train.s));
     if (tow.on) a = towAccel(dt);
     if (shock.left > 0) {
@@ -2806,7 +2289,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     if (!run.departed && speed > RUN.departMin) run.departed = true;
     if (tow.on || shock.left > 0) return;
     const dry = sim.coal <= 0 && sim.pressure < 0.06 && speed < 4;
-    const stalled = run.departed && !st.stopped && (speed < RUN.stallSpeed || dry);
+    const stalled = run.departed && !st.stopped && !unmanned && (speed < RUN.stallSpeed || dry);
     run.stall = stalled ? run.stall + dt : 0;
     if (run.stall >= T.stall) startTow();
   }
@@ -2878,13 +2361,6 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
         emit("loan", { seat, n });
         return n > 0;
       }
-      case "job": {
-        const j = Math.floor(num(m.j, 0, 3) ?? -1);
-        if (j < 0) return false;
-        declared[seat] = j;
-        emit("job", { seat, j });
-        return true;
-      }
       case "claim":
       case "release": {
         const kind = m.kind;
@@ -2895,8 +2371,6 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
           if (claims.get(key)?.seat === seat) claims.delete(key);
           return true;
         }
-        if (kind === "inspect") lastStation[seat] = t;
-        else if (kind === "rider") lastDefence[seat] = t;
         return tryClaim(key, seat, CREW.claims[kind]);
       }
       case "rescue": {
@@ -2914,7 +2388,6 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
         const gun = WEAPONS[m.gun] ? m.gun : "";
         if (!gun || t - lastFire[seat] < WEAPONS[gun].interval * 0.7) return false;
         lastFire[seat] = t;
-        lastDefence[seat] = t;
         emit("fire", { seat, gun });
         return true;
       }
@@ -2950,7 +2423,6 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
         return true;
       }
       case "arrest": {
-        lastStation[seat] = t;
         if (!st.stopped || !man.tiers || run.state !== "running") return false;
         if (m.ok === true) {
           if (man.arrested >= man.tiers.length) return false;
@@ -2989,14 +2461,12 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
         const id = Math.floor(num(m.id, 0, 255) ?? -1);
         if (id < 0 || typeof m.how !== "string" || m.how.length > 12) return false;
         if (!hz.counter(seat, { id, how: m.how }, hzc)) return false;
-        lastDefence[seat] = t;
         return true;
       }
       case "down": {
         const a = atk.active;
         if (!a || a.downs >= a.riders) return false;
         a.downs++;
-        lastDefence[seat] = t;
         economy.banditDown(payee(seat));
         emit("down", { seat });
         if (a.boss) boss.escortDown();
@@ -3005,112 +2475,38 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
       }
       case "bossHit": {
         if (!atk.active?.boss || onGround[seat]) return false;
-        lastDefence[seat] = t;
         return boss.hit(seat, m.part === "rider" ? "rider" : "horse", m.w === 2 ? 2 : 1);
       }
       case "bossFinish": {
         if (!atk.active?.boss || onGround[seat] || typeof m.how !== "string") return false;
-        lastDefence[seat] = t;
         return boss.finish(seat, m.how);
       }
       default:
         return false;
     }
   }
-  function retire(i) {
-    economy.tally[POOL] += economy.tally[i];
-    economy.tally[i] = 0;
-    poolWeight += Math.max(0, run.legsDone - joinLeg[i]);
-    joinLeg[i] = run.legsDone;
-    greenAcc[i] = 0;
+  function recount() {
+    let n = 0;
+    let on = 0;
+    for (let i = 0; i < seatsMax; i++) {
+      n += present[i];
+      on += connected[i];
+    }
+    crewSize = Math.max(1, Math.min(3, n));
+    economy.setCrew(crewSize);
+    unmanned = n > 0 && on === 0;
   }
-  function setMode(i, mode) {
+  function setSeat(i, state) {
     if (!(i >= 0 && i < seatsMax)) return;
-    if (!seated.has(i)) joinLeg[i] = run.legsDone;
-    seated.add(i);
-    if (mode === "human") {
-      if (aiRun[i]) {
-        lastTouch[i] = lastStation[i] = lastDefence[i] = -1e9;
-        if (engineSeat === i) engineSeat = -1;
-      }
-      aiRun[i] = aiOwn[i] = handoff[i] = 0;
-    } else if (mode === "standin") {
-      aiRun[i] = 1;
-      aiOwn[i] = handoff[i] = 0;
-    } else if (mode === "ai") {
-      if (!aiOwn[i] && run.legsDone + economy.tally[i] > 0) retire(i);
-      aiRun[i] = aiOwn[i] = 1;
-      handoff[i] = 0;
-      declared[i] = 0;
-    } else if (mode === "handoff") {
-      if (aiOwn[i] && !handoff[i]) retire(i);
-      aiRun[i] = aiOwn[i] = handoff[i] = 1;
-      joinLeg[i] = run.legsDone;
+    if (state !== "off") {
+      if (!seated.has(i)) joinLeg[i] = run.legsDone;
+      seated.add(i);
     }
-  }
-  const humanActive = (arr, seat) => t - arr[seat] < AI.lease;
-  function heldBy(job) {
-    for (let s = 0; s < seatsMax; s++) {
-      if (!seated.has(s) || aiRun[s]) continue;
-      if (declared[s] === job) return true;
-      if (job === 1 ? humanActive(lastTouch, s) : job === 2 ? humanActive(lastStation, s) : humanActive(lastDefence, s)) return true;
-    }
-    return false;
-  }
-  function fillView(v) {
-    v.t = t;
-    v.speed = train.speed;
-    v.pressure = sim.pressure;
-    v.fire = sim.fire;
-    v.water = sim.water;
-    v.tank = sim.tank;
-    v.coal = sim.coal;
-    v.maxCoal = maxCoal;
-    v.door = sim.doorOpen;
-    v.valve = sim.valveOpen;
-    v.burst = sim.burst;
-    v.patch = sim.patch ? sim.patch.seams : null;
-    v.offset = st.offset;
-    v.stopped = st.stopped;
-    v.stopIndex = st.index;
-    v.legsDone = run.legsDone;
-    v.legs = R.legs;
-    v.running = run.state === "running";
-    v.tow = tow.on;
-    v.atStop = atStop();
-    v.outlaws = man.tiers ? man.tiers.length : -1;
-    v.arrested = man.arrested;
-    v.wrong = man.wrong;
-    const a = atk.active;
-    v.attackOn = !!a;
-    v.attackId = a ? a.id : 0;
-    v.attackRiders = a ? a.riders : 0;
-    v.attackDowns = a ? a.downs : 0;
-    v.bossPhase = a?.boss && boss.on ? boss.state.phase : 0;
-    const hk = hz.kind;
-    v.hzKind = hk ? KINDS2.indexOf(hk) + 1 : 0;
-    v.hzId = hz.id;
-    v.hzT = hk ? hz.inc.t : 0;
-    v.hzPlanted = hk === "dynamite" && hz.inc.phase === 1;
-    if (feat.limit) {
-      const d = feat.limit.a - train.s;
-      v.limSpeed = feat.limit.speed;
-      v.limEnd = feat.limit.b - train.s;
-      v.limDist = d < FEATURES.limit.sign ? d : 1e9;
-    }
-    v.hzDist = hk === "dynamite" ? hz.bundle - train.s : hk === "herd" ? hz.herdAt - train.s : -1;
-    v.wx = hk === "sand" ? 3 : hz.weather;
-    v.ice = hz.weather === 3 ? 1 : 0;
-    let mask = 0;
-    let humans = 0;
-    for (let s = 0; s < seatsMax; s++) {
-      if (fallenAt[s] >= 0) mask |= 1 << s;
-      if (seated.has(s) && !aiRun[s]) humans++;
-    }
-    v.fallen = mask;
-    v.humans = humans;
-    const grace = humans > 0 && t < AI.idleBack;
-    for (let j = 1; j <= 3; j++) v.held[j] = grace || heldBy(j);
+    present[i] = state === "off" ? 0 : 1;
+    connected[i] = state === "on" ? 1 : 0;
+    if (state !== "on") carOf[i] = -1;
+    if (state === "off" && engineSeat === i) engineSeat = -1;
+    recount();
   }
   function snapshot() {
     return {
@@ -3152,17 +2548,14 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     step,
     command,
     snapshot,
-    seat: (i) => {
-      if (!seated.has(i)) joinLeg[i] = run.legsDone;
-      seated.add(i);
+    seat: (i) => setSeat(i, "on"),
+    setSeat,
+    get crewSize() {
+      return crewSize;
     },
-    setMode,
-    fillView,
-    isAi: (i) => aiRun[i] === 1,
-    isAiOwned: (i) => aiOwn[i] === 1,
-    isHandoff: (i) => handoff[i] === 1,
-    jobOf: (i) => declared[i],
-    POOL,
+    get unmanned() {
+      return unmanned;
+    },
     get lastDenied() {
       return lastDenied;
     },
@@ -3172,9 +2565,10 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     shock,
     manifest: man,
     // The room reports each validated pose: is this seat off the train? (A faller lies on the ground while the train pulls away.)
-    noteGround(seat, ground) {
+    noteGround(seat, ground, car = -1) {
       if (!(seat >= 0 && seat < seatsMax)) return;
       onGround[seat] = ground ? 1 : 0;
+      carOf[seat] = ground ? -1 : car;
       if (ground && Math.abs(train.speed) > 3 && fallenAt[seat] < 0 && t - fellEnd[seat] >= CREW.rescue.again) {
         fallenAt[seat] = t;
         rescued[seat] = 0;
@@ -3191,10 +2585,6 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     devHazard: (kind) => hz.devStart(kind, hzc),
     features: feat,
     boss,
-    // Snow makes the roofs icy (Phase 17: the room's AI bodies slow on them too, like the solo AI's).
-    get ice() {
-      return hz.weather === 3 ? 1 : 0;
-    },
     // The train's last car index (the engine is car 0): poses are bounded to it.
     maxCar: 3,
     // engine, tender, two coaches
@@ -3414,189 +2804,6 @@ function decodePoseBytes(bytes, maxCar = 3) {
   return out.slice(0, n);
 }
 
-// src/shared/aiBody.js
-var NODES = [
-  [0, 0.3, 1.65, 3.2],
-  // 0  cab at the controls (engine job)
-  [0, 0, 1.65, 5.3],
-  // 1  engine rear plate
-  [1, 0, 1.31, -4],
-  // 2  tender front plate
-  [1, 0, 2.65, -2.9],
-  // 3  over the coal
-  [1, 0, 2.95, 0.5],
-  // 4  tank lid
-  [1, 0, 2.95, 3.2],
-  // 5  tank lid, rear
-  [1, 0, 1.31, 4],
-  // 6  tender rear plate
-  [2, 0, 1.41, -7.7],
-  // 7  coach 2 front platform
-  [2, 0, 1.41, -6.2],
-  // 8  coach 2 door
-  [2, 0, 1.41, -4.8],
-  // 9  coach 2 aisle (station job)
-  [2, 0, 1.41, 0],
-  // 10 coach 2 middle
-  [2, 1, 1.41, -6.75],
-  // 11 ladder foot
-  [2, 1, 3.72, -6.45],
-  // 12 ladder top
-  [2, 0, 3.72, -5.4],
-  // 13 roof
-  [2, 0, 4.16, -2],
-  // 14 roof ridge (defence job)
-  [2, 0, 1.41, 7.5],
-  // 15 coach 2 rear platform
-  [3, 0, 1.41, -7.6],
-  // 16 coach 3 front platform
-  [3, 0, 1.41, -2],
-  // 17 coach 3 aisle (idle)
-  [3, 0, 1.41, 2.5]
-  // 18 coach 3 rear (idle)
-];
-var EDGES = [
-  [0, 1, 0],
-  [1, 2, 1],
-  [2, 3, 0],
-  [3, 4, 0],
-  [4, 5, 0],
-  [5, 6, 0],
-  [6, 7, 1],
-  [7, 8, 0],
-  [8, 9, 0],
-  [9, 10, 0],
-  [8, 11, 0],
-  [11, 12, 2],
-  [12, 13, 0],
-  [13, 14, 0],
-  [10, 15, 0],
-  [15, 16, 1],
-  [16, 17, 0],
-  [17, 18, 0]
-];
-var N = NODES.length;
-var ANCHOR = { [JOB.engine]: 0, [JOB.station]: 9, [JOB.defence]: 14 };
-var IDLE = [18, 10, 17];
-var FACE = { 0: Math.PI, 9: -Math.PI / 2, 14: Math.PI / 2 };
-var edgeOf = new Int8Array(N * N).fill(-1);
-var adj = Array.from({ length: N }, () => []);
-EDGES.forEach(([a, b], i) => {
-  edgeOf[a * N + b] = edgeOf[b * N + a] = i;
-  adj[a].push(b);
-  adj[b].push(a);
-});
-var HOP = new Int8Array(N * N).fill(-1);
-for (let to = 0; to < N; to++) {
-  const prev = new Int8Array(N).fill(-2);
-  const q = [to];
-  prev[to] = -1;
-  for (let h = 0; h < q.length; h++) for (const n of adj[q[h]]) if (prev[n] === -2) prev[n] = q[h], q.push(n);
-  for (let from = 0; from < N; from++) if (prev[from] >= 0) HOP[from * N + to] = prev[from];
-}
-function createAiBody(seat) {
-  const b = {
-    seat,
-    on: false,
-    at: IDLE[seat % 3],
-    car: 0,
-    x: 0,
-    y: 0,
-    z: 0,
-    yaw: 0,
-    speed: 0,
-    climbing: false,
-    dest: IDLE[seat % 3],
-    hopTo: -1
-  };
-  function place(n) {
-    const p = NODES[n];
-    b.at = n;
-    b.car = p[0];
-    b.x = p[1];
-    b.y = p[2];
-    b.z = p[3];
-  }
-  place(b.at);
-  b.show = (node = IDLE[seat % 3]) => {
-    place(node);
-    b.on = true;
-    b.speed = 0;
-  };
-  b.hide = () => {
-    b.on = false;
-    b.speed = 0;
-  };
-  b.update = (dt, job, doing, ice = 0) => {
-    b.ice = ice;
-    if (!b.on) return;
-    const want = job ? ANCHOR[job] : IDLE[seat % 3];
-    b.dest = want;
-    b.speed = 0;
-    b.climbing = false;
-    let budget = dt;
-    for (let guard = 0; guard < 4 && b.at !== b.dest; guard++) {
-      const next = HOP[b.at * N + b.dest];
-      if (next < 0) break;
-      const e = EDGES[edgeOf[b.at * N + next]];
-      const q = NODES[next];
-      if (e[2] === 1) {
-        place(next);
-        continue;
-      }
-      const dx = q[1] - b.x;
-      const dy = q[2] - b.y;
-      const dz = q[3] - b.z;
-      const dist = Math.hypot(dx, dy, dz);
-      const sp = (e[2] === 2 ? AI.body.ladder : AI.body.speed) * (b.ice && q[2] > 3 ? HAZARDS.ice.ai : 1);
-      const step = sp * budget;
-      if (dist > 1e-4) {
-        const flat = Math.hypot(dx, dz);
-        if (flat > 0.05) {
-          const want2 = Math.atan2(dx, dz);
-          let d = want2 - b.yaw;
-          d = Math.atan2(Math.sin(d), Math.cos(d));
-          b.yaw += d * Math.min(1, dt * 10);
-        }
-      }
-      b.speed = sp;
-      b.climbing = e[2] === 2;
-      if (step >= dist) {
-        budget -= dist / sp;
-        place(next);
-        b.speed = budget > 0 ? sp : 0;
-        if (budget <= 0) break;
-      } else {
-        b.x += dx / dist * step;
-        b.y += dy / dist * step;
-        b.z += dz / dist * step;
-        break;
-      }
-    }
-    if (b.at === b.dest) {
-      b.speed = 0;
-      const f = FACE[b.dest];
-      const face = f === void 0 ? 0 : f;
-      let d = face - b.yaw;
-      d = Math.atan2(Math.sin(d), Math.cos(d));
-      b.yaw += d * Math.min(1, dt * 6);
-    }
-  };
-  b.arrived = () => b.at === b.dest;
-  b.pose = (out, act = ACT.idle) => {
-    out.flags = (b.climbing ? 4 : 8) | (act & 7) << 5;
-    out.car = b.car;
-    out.x = b.x;
-    out.y = b.y;
-    out.z = b.z;
-    out.yaw = b.yaw;
-    out.speed = b.speed;
-    return out;
-  };
-  return b;
-}
-var AI_NODES = NODES;
-
 // src/shared/daily.js
 var DAY_MS = 864e5;
 var dayOf = (ms) => Math.floor(ms / DAY_MS);
@@ -3721,17 +2928,14 @@ function applyLedger(led, claim, run, player, top, day) {
   return out;
 }
 export {
-  ACT,
-  AI,
-  AI_NODES,
   ALL_MASK,
   BOSS,
   CREW,
+  CREW_SIZE,
   ECONOMY,
   FEATURES,
   HAZARDS,
   KINDS2 as HAZARD_KINDS,
-  JOB,
   LEDGER,
   KINDS3 as LEDGER_KINDS,
   POSE_MAX,
@@ -3744,8 +2948,6 @@ export {
   applyLedger,
   cleanLedger,
   contractsFor,
-  createAiBody,
-  createCrewAi,
   createCrewSim,
   createHazards,
   dailyFor,
@@ -3755,12 +2957,10 @@ export {
   encodeSnap,
   freshLedger,
   newSnap,
-  newView,
   pagesDone,
   poseSize,
   readPose,
   routeById,
-  settleAi,
   statsOf,
   tenderShovels,
   writePose
