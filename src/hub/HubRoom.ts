@@ -11,10 +11,10 @@ import { HUB, SlotBoard } from "./slots.js";
 // member where to go. It never touches money or a run: those stay in the crew room / save API.
 
 export const HUB_LAYOUT = {
-  bounds: { x: 40, zMin: -27, zMax: 30 },
+  bounds: { x: 44, zMin: -27, zMax: 30 },
   spawn: { x: 0, z: 12, yaw: Math.PI },
   // Platform centres and half sizes (the plaza floor is y = 0, platforms are 0.35 up).
-  platforms: [-21, -7, 7, 21].map((x) => ({ x, z: -16, hx: 5, hz: 4 })),
+  platforms: [-30, -10, 10, 30].map((x) => ({ x, z: -16, hx: 5, hz: 4 })),
 };
 
 const MAX = 30;
