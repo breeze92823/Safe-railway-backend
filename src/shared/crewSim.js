@@ -314,6 +314,9 @@ var BOILER = {
   // pressure per s while the firebox door is open (scaled by heat)
   doorCool: 0.5,
   // heat target multiplier while the door is open
+  // Feeding the fire is free: the open door only costs pressure (doorLoss) and heat (doorCool) when the needle is above the
+  // green (venting the red still works) or when it is left open doorGrace s with no shovel landing.
+  doorGrace: 6,
   safetyVent: 6e-3,
   // pressure per s the safety valve lets off in the red
   // Water: boiler level 0..1 falls with steam use; the injector (water valve) refills it from the tank.
@@ -1081,6 +1084,8 @@ function createEngineSim(opts = {}) {
     brakeForce: 1,
     // lags behind the lever
     doorOpen: false,
+    doorOpenFor: 0,
+    // s the door has been open since it opened or the last shovel landed (BOILER.doorGrace)
     valveOpen: false,
     whistle: false,
     // Red-zone warning and burst.
@@ -1111,6 +1116,7 @@ function createEngineSim(opts = {}) {
     if (!sim.doorOpen || sim.burst) result = "wasted";
     else {
       result = clean ? "clean" : "ok";
+      sim.doorOpenFor = 0;
       if (pendingCount < MAX_PENDING) {
         pending[pendingCount * 2] = BOILER.shovel.delay;
         pending[pendingCount * 2 + 1] = clean ? BOILER.shovel.cleanCoal : BOILER.shovel.coal;
@@ -1184,7 +1190,9 @@ function createEngineSim(opts = {}) {
     const hot = sim.pressure >= Z.green;
     sim.fire = Math.max(0, sim.fire - B.burn * (0.25 + sim.heat) * (hot ? B.hotBurn : 1) * (sim.hold ? B.hold.burn : 1) * dt);
     let heatTarget = Math.min(1, sim.fire * B.fireToHeat);
-    if (sim.doorOpen) heatTarget *= B.doorCool;
+    sim.doorOpenFor = sim.doorOpen ? sim.doorOpenFor + dt : 0;
+    const doorBites = sim.doorOpen && (sim.pressure >= Z.green || sim.doorOpenFor > B.doorGrace);
+    if (doorBites) heatTarget *= B.doorCool;
     sim.heat += (heatTarget - sim.heat) * (1 - Math.exp(-dt / B.heatEase));
     const live = !sim.burst;
     const forward = Math.max(0, sim.throttle);
@@ -1193,7 +1201,7 @@ function createEngineSim(opts = {}) {
     sim.steamUse = use;
     let dp = B.heatGain * sim.heat * (sim.water < B.lowWater ? B.lowWaterGain : 1);
     dp -= B.idleLoss + B.steamUse * use;
-    if (sim.doorOpen) dp -= B.doorLoss * (0.3 + sim.heat);
+    if (doorBites) dp -= B.doorLoss * (0.3 + sim.heat);
     if (sim.pressure >= Z.hot) dp -= B.safetyVent;
     if (sim.hold && sim.pressure > B.hold.cap) dp = Math.min(dp, -B.hold.vent);
     sim.water = Math.max(0, sim.water - B.waterUse * use * dt);
