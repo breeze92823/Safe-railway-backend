@@ -81,7 +81,7 @@ jobs:
           push: true
           tags: ${{ env.REGISTRY }}/${{ env.OWNER }}/${{ env.GAME_ID }}-server:${{ steps.channel.outputs.channel }}-${{ github.sha }}
 
-      # roomSize = players per room (WorldRoom's maxClients, ROOM_MAX_CLIENTS in src/constants.ts);
+      # roomSize = players per room: ROOM_MAX_CLIENTS in src/constants.ts, the hub's size, which every room reports (crews seat 3);
       # the Bloxity matchmaker picks the pod capacity itself, so no seatCap is sent.
       - name: Deploy to Legion
         run: |

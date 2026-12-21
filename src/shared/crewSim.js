@@ -438,6 +438,22 @@ var STATION = {
     can: "#9aa3a8"
   }
 };
+var WATER = {
+  reach: 1.9,
+  // m (horizontal) from the player to the chain that can grab it
+  pullTime: 0.55,
+  // s the spout takes to swing down (and up again when let go)
+  fillRate: 0.11,
+  // tank fraction per s while water runs into the hatch
+  hitWindow: 2,
+  // m along the line the spout can reach: farther and it splashes the deck
+  stream: { radius: 0.13, scroll: 3.2 },
+  // falling water look
+  spray: { high: 34, low: 9 },
+  // splash droplets per s by preset (High / Low)
+  wet: { dry: 9 }
+  // s the wet patch on the tender takes to dry (High and Medium)
+};
 var PASSENGERS = {
   max: 48,
   // pooled passengers in the whole game
@@ -2261,8 +2277,10 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
     hzc.aboard = run.aboard;
     hz.update(dt, hzc);
   }
+  let waterUntil = -1;
   function step(dt) {
     t += dt;
+    if (t < waterUntil && sim.tank < 1) sim.tank = Math.min(1, sim.tank + WATER.fillRate * dt);
     let cab = false;
     for (let i = 0; i < seatsMax; i++) if (connected[i] && carOf[i] === 0) cab = true;
     sim.hold = !cab;
@@ -2380,6 +2398,11 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
         if (sim.valveOpen !== (m.on === true)) emit("valve", { seat, on: m.on === true });
         sim.valveOpen = m.on === true;
         return touch(), true;
+      case "water": {
+        if (Math.abs(train.speed) > 2) return false;
+        waterUntil = t + 0.4;
+        return touch(), true;
+      }
       case "whistle":
         sim.whistle = m.on === true;
         if (m.on === true) {

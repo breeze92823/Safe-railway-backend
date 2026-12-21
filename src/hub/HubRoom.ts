@@ -1,6 +1,7 @@
 import { Client, Room, ServerError } from "colyseus";
 
 import { devAuthAllowed, verifyToken } from "../boxity.js";
+import { ROOM_MAX_CLIENTS } from "../constants.js";
 import { loadSave } from "../railway/store.js";
 import { routeById } from "../shared/crewSim.js";
 import { issueCrewId } from "./crewTickets.js";
@@ -18,7 +19,7 @@ export const HUB_LAYOUT = {
   platforms: [-30, -10, 10, 30].map((x) => ({ x, z: -16, hx: 5, hz: 4 })),
 };
 
-const MAX = 30;
+const MAX = ROOM_MAX_CLIENTS; // the hub's size is the game's room size (constants.ts)
 const TICK_MS = 100;
 const MOVE_RATE = 24; // positions per second a client may send
 const SPEED_MAX = 11; // m/s (sprint ~ 7): anything quicker is clamped

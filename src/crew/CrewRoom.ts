@@ -6,6 +6,7 @@ import { fresh, levelOf, owns, paidOf } from "../railway/progress.js";
 import { loadSave, applyOps } from "../railway/store.js";
 import { createCrewSim, decodePoseBytes, encodeSnap, routeById } from "../shared/crewSim.js";
 import { HOLD_MS, Seats } from "./seats.js";
+import { ROOM_MAX_CLIENTS } from "../constants.js";
 import { CREW_ID, routeOfCrewId } from "../hub/crewTickets.js";
 
 // One crew run on one SERVER-AUTHORITATIVE train (Phase 13b). The room owns the engine sim, the
@@ -37,7 +38,9 @@ interface Join {
 type SeatState = "on" | "held" | "off";
 
 export class CrewRoom extends Room {
-  maxClients = 3;
+  // Reported to Boxity as the game's room size (constants.ts), so it never learns "3" and splits the hub. Seats stay SEATS_MAX (3):
+  // seats.claim refuses a 4th player in onJoin ("the crew is full").
+  maxClients = ROOM_MAX_CLIENTS;
   seats = new Seats();
   // sessionId -> command bucket
   private bucket = new Map<string, { tokens: number; at: number }>();

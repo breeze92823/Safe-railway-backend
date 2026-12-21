@@ -1,5 +1,8 @@
 // Keep in step with the client's src/config.js by hand.
-export const ROOM_MAX_CLIENTS = 50;
+// The ONE room size every room reports (Colyseus maxClients) and the deploy sends Boxity as `roomSize`: the hub's 30 players.
+// Boxity learns a game's room size from the joins it relays, so a room reporting less (a 3-seat crew) would make it split the
+// hub. A crew room still seats only SEATS_MAX (crew/seats.ts); extra joins are refused in its onJoin.
+export const ROOM_MAX_CLIENTS = 30;
 
 // Longest accepted strings.
 export const NAME_MAX = 64;
