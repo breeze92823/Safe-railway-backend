@@ -2,7 +2,7 @@ import { Client, CloseCode, Room, ServerError } from "colyseus";
 
 import { devAuthAllowed, verifyToken } from "../boxity.js";
 import { ITEM } from "../railway/catalog.js";
-import { owns, paidOf } from "../railway/progress.js";
+import { levelOf, owns, paidOf } from "../railway/progress.js";
 import { loadSave, applyOps } from "../railway/store.js";
 import { createCrewSim, decodePoseBytes, encodeSnap, routeById } from "../shared/crewSim.js";
 import { HOLD_MS, Seats } from "./seats.js";
@@ -175,7 +175,7 @@ export class CrewRoom extends Room {
     // The hub (src/hub) names the route when it makes the room (server side only); else the first joiner's own pick.
     const route = this.hubRoute ? this.hubRoute : save.routes.unlocked.includes(wanted) ? wanted : save.routes.selected;
     this.routeId = routeById(route).id;
-    this.upgrades = { tender: owns(save, "tender"), boiler: owns(save, "boiler"), brake: owns(save, "brake") };
+    this.upgrades = { tender: owns(save, "tender"), boiler: levelOf(save, "boiler"), brake: levelOf(save, "brake") };
     if (devAuthAllowed() && Number(options?.timeScale) > 1) this.timeScale = Math.min(40, Number(options.timeScale));
     this.attach(createCrewSim({ routeId: this.routeId, upgrades: this.upgrades }));
   }
@@ -235,13 +235,13 @@ export class CrewRoom extends Room {
     return { ok: true, paid: amount, owned: owns(after, item), item };
   }
 
-  // The train takes every upgrade ANY seated player's train owns (so a chip-in helps the whole crew).
+  // The train takes every upgrade ANY seated player's train owns (so a chip-in helps the whole crew), at the highest level among them.
   private async unionUpgrades() {
-    const up: Record<string, boolean> = {};
+    const up: Record<string, number> = {};
     for (const s of this.seats.roster()) {
       if (!s) continue;
       const save = await loadSave(this.seats.accountOf(s.seat));
-      for (const id of ["tender", "boiler", "brake"]) if (owns(save, id)) up[id] = true;
+      for (const id of ["tender", "boiler", "brake"]) up[id] = Math.max(up[id] ?? 0, levelOf(save, id));
     }
     this.upgrades = up;
   }

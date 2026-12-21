@@ -12,6 +12,8 @@ export const POSE_MAX: number;
 export const ECONOMY: any;
 export const UPGRADES: any;
 export const SHOP: any;
+export const LEADERBOARDS: any[];
+export function levelPrice(it: any, level: number): number;
 export const CREW: any;
 export const CREW_SIZE: any;
 export const WEAPONS: any;

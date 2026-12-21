@@ -2,7 +2,7 @@ import assert from "assert";
 import type { ColyseusTestServer } from "@colyseus/testing";
 
 import type appConfig from "../src/app.config.js";
-import { GUEST_MIGRATE_MAX, ONBOARD, PAYOUT_BANK, ROUTES } from "../src/railway/catalog.js";
+import { GUEST_MIGRATE_MAX, ONBOARD, PAYOUT_BANK, ROUTES, SAVE_VERSION } from "../src/railway/catalog.js";
 import { __setVerifierForTest, authenticate } from "../src/boxity.js";
 import { clean } from "../src/railway/progress.js";
 import { LEDGER } from "../src/shared/crewSim.js";
@@ -201,7 +201,7 @@ describe("railway saves", () => {
   it("migrates a v1 save to v2 (old saves load)", () => {
     const v1 = { version: 1, wallet: 120, owned: ["revolver", "rifle"], equipped: { gun: "rifle" }, train: {}, rep: 5, runs: 3, bestPayout: 400, history: [{ route: 1, net: 250, paid: 250 }], applied: [] as string[], migrated: [] as string[] };
     const p = clean(v1);
-    assert.strictEqual(p.version, 4);
+    assert.strictEqual(p.version, SAVE_VERSION);
     assert.deepStrictEqual(p.routes.unlocked, [1, 2]);
     assert.strictEqual(p.routes.best["1"], 400);
     assert.strictEqual(p.wallet, 120);
@@ -213,7 +213,7 @@ describe("railway saves", () => {
   it("migrates a v2 save to v3: a player with runs skips the tutorial, an empty save gets it", () => {
     const v2 = { version: 2, wallet: 80, owned: ["revolver"], routes: { unlocked: [1, 2], best: { 1: 300 }, selected: 1 }, rep: 5, runs: 2, bestPayout: 300, history: [{ route: 1, net: 250, paid: 250 }] };
     const p = clean(v2);
-    assert.strictEqual(p.version, 4);
+    assert.strictEqual(p.version, SAVE_VERSION);
     assert.deepStrictEqual({ d: p.onboarding.done, r: p.onboarding.rewarded }, { d: true, r: true });
     assert.strictEqual(p.wallet, 80);
     assert.strictEqual(clean({ version: 2, wallet: 0 }).onboarding.done, false);

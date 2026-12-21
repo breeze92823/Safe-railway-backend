@@ -9,15 +9,21 @@ export interface Item {
   slot: "gun" | "paint" | "coat" | "whistle" | null; // null = passive upgrade
   train?: boolean; // owned by the train (co-op can split it later)
   page?: number; // Phase 17a: earned by finishing this Outlaw Ledger page, never bought
+  levels?: number; // Part D: the highest level (2-5 are bought one at a time for levelPrice)
+  minRoute?: number; // Part D: on sale once this route is open
+  finish?: number; // Part D: on sale once a run on this route has been paid (that route's cosmetic set)
 }
 
 export const ITEMS: Item[] = [
   { id: "revolver", price: 0, slot: "gun" },
-  { id: "rifle", price: 450, slot: "gun" },
-  { id: "lasso2", price: 600, slot: null },
+  { id: "rifle", price: 450, slot: "gun", levels: 5 },
+  { id: "shotgun", price: 2500, slot: "gun", levels: 5, minRoute: 3 },
+  { id: "lasso2", price: 600, slot: null, levels: 5 },
+  { id: "spyglass", price: 2500, slot: null, minRoute: 3 },
   { id: "tender", price: 1100, slot: null, train: true },
-  { id: "boiler", price: 1000, slot: null, train: true },
-  { id: "brake", price: 900, slot: null, train: true },
+  { id: "boiler", price: 1000, slot: null, train: true, levels: 5 },
+  { id: "brake", price: 900, slot: null, train: true, levels: 5 },
+  { id: "plates", price: 6000, slot: null, train: true, levels: 5, minRoute: 5 },
   { id: "paint-red", price: 0, slot: "paint" },
   { id: "paint-crimson", price: 225, slot: "paint" },
   { id: "paint-forest", price: 225, slot: "paint" },
@@ -32,6 +38,10 @@ export const ITEMS: Item[] = [
   { id: "paint-gilt", price: 0, slot: "paint", page: 0 },
   { id: "coat-marshal", price: 0, slot: "coat", page: 1 },
   { id: "paint-outlaw", price: 0, slot: "paint", page: 2 },
+  // Part D: a cosmetic set per route, on sale once that route is finished (client SHOP.items `finish`).
+  ...([[1, "dust", 550], [2, "canyon", 1450], [3, "silver", 2500], [4, "trestle", 3500], [5, "thunder", 5500], [6, "gold", 10000]] as const).flatMap(([finish, key, price]) =>
+    (["paint", "coat", "whistle"] as const).map((slot) => ({ id: `${slot}-${key}`, price, slot, finish })),
+  ),
 ];
 export const ITEM = new Map(ITEMS.map((i) => [i.id, i]));
 export const FREE = ITEMS.filter((i) => i.price === 0 && i.page === undefined).map((i) => i.id);
@@ -81,7 +91,11 @@ export const GUEST_MIGRATE_MAX = 5000;
 // paid once inside a `payout` op that carries `tutorial: true`; `mask` bounds the saved lesson bits.
 export const ONBOARD = { tip: 100, mask: 63 };
 
-export const SAVE_VERSION = 4;
+// Part D: upgrade levels (client LEVELS / levelPrice): level n costs price x MULT^(n-1), rounded to ROUND. Money only.
+export const LEVELS = { max: 5, mult: 1.8, round: 50 };
+export const levelPrice = (it: Item, level: number) => (level <= 1 ? it.price : Math.round((it.price * Math.pow(LEVELS.mult, level - 1)) / LEVELS.round) * LEVELS.round);
+
+export const SAVE_VERSION = 5;
 export const HISTORY = 10;
 export const APPLIED_MAX = 64;
 export const OPS_PER_CALL = 32;

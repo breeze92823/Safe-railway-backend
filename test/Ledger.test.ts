@@ -1,6 +1,6 @@
 import assert from "assert";
 
-import { PAGE_ITEMS } from "../src/railway/catalog.js";
+import { PAGE_ITEMS, SAVE_VERSION } from "../src/railway/catalog.js";
 import { applyOps, loadSave } from "../src/railway/store.js";
 import { __setRailwayForTest } from "../src/railway/store.js";
 import { CREW_SIZE, LEDGER, contractsFor, createCrewSim, dailyFor, dayOf } from "../src/shared/crewSim.js";
@@ -130,7 +130,7 @@ describe("outlaw ledger, daily poster, contracts (server rules)", () => {
 
   it("migrates a v3 save to v4 with an empty ledger (no backfill)", async () => {
     const r = await applyOps("m1", [], T0);
-    assert.strictEqual(r.progress.version, 4);
+    assert.strictEqual(r.progress.version, SAVE_VERSION);
     assert.strictEqual(r.progress.ledger.seen, 0);
   });
 });

@@ -4,6 +4,7 @@ import type { Collection } from "mongodb";
 import { getCollection } from "../db.js";
 import { PAYOUT_BANK, PAYOUT_EVERY_MS } from "./catalog.js";
 import { applyOp, clean, fresh, refill, type Progress, type Result } from "./progress.js";
+import { reportRun } from "./leaderboard.js";
 
 // Where Iron Frontier Railway saves live: the `railway` Mongo collection when the database is up,
 // else a process map (written to data/railway-dev.json outside production, so a local server
@@ -106,16 +107,19 @@ export function applyOps(userId: string, ops: unknown[], now = Date.now()): Prom
     const clock = { now, tokens: doc.tokens, tokenAt: doc.tokenAt };
     refill(clock, PAYOUT_EVERY_MS, PAYOUT_BANK);
     const results: Result[] = [];
+    const runs: any[] = []; // Part D: accepted payouts, reported to the platform's leaderboards once saved
     let changed = false;
     for (const op of ops) {
       const r = applyOp(doc.progress, op, clock);
       results.push(r);
       if (r.ok && r.reason !== "dup") changed = true;
+      if (r.ok && r.reason !== "dup" && (op as any)?.kind === "payout") runs.push(doc.progress.history.at(-1));
       if (!r.ok) console.warn(`[railway] ${userId}: refused ${(op as any)?.kind} (${r.reason})`);
     }
     doc.tokens = clock.tokens;
     doc.tokenAt = clock.tokenAt;
     if (changed) await write(doc);
+    for (const run of runs) if (run) reportRun(userId, run);
     return { progress: doc.progress, results };
   });
 }

@@ -1,5 +1,6 @@
 import { applyLedger, cleanLedger, dayOf, freshLedger, LEDGER, pagesDone } from "../shared/crewSim.js";
-import { APPLIED_MAX, DEFAULTS, FREE, GUEST_LEDGER_MAX, PAGE_ITEMS, GUEST_MIGRATE_MAX, HISTORY, ONBOARD, ITEM, REP_GAIN, ROUTES, SAVE_VERSION, SLOTS, TENDER } from "./catalog.js";
+import { APPLIED_MAX, DEFAULTS, FREE, GUEST_LEDGER_MAX, LEVELS, PAGE_ITEMS, GUEST_MIGRATE_MAX, HISTORY, ONBOARD, ITEM, REP_GAIN, ROUTES, SAVE_VERSION, SLOTS, TENDER, levelPrice } from "./catalog.js";
+import type { Item } from "./catalog.js";
 
 // The saved progress and the ops that change it (Phase 10): the server's copy of the client's
 // src/save/progress.js rules, plus the checks only the server can make (its price list, its saved
@@ -33,6 +34,7 @@ export interface Progress {
   owned: string[];
   equipped: Record<string, string>;
   train: Record<string, { paid: Record<string, number> }>;
+  levels: Record<string, number>; // Part D: upgrade levels 2-5 (an owned item is level 1)
   routes: { unlocked: number[]; best: Record<string, number>; selected: number };
   onboarding: { taught: number; done: boolean; rewarded: boolean };
   hubGuide: boolean; // the hub's on-screen "how to play" card was finished or skipped: never shown again
@@ -49,7 +51,7 @@ const int = (v: unknown, lo = 0, hi = 1e12) => (typeof v === "number" && Number.
 const str = (v: unknown, max = 64) => (typeof v === "string" ? v.slice(0, max) : "");
 
 export function fresh(): Progress {
-  return { version: SAVE_VERSION, wallet: 0, owned: FREE.slice(), equipped: { ...DEFAULTS }, train: {}, routes: { unlocked: [1], best: {}, selected: 1 }, onboarding: { taught: 0, done: false, rewarded: false }, hubGuide: false, ledger: freshLedger(), rep: 0, runs: 0, bestPayout: 0, history: [], applied: [], migrated: [] };
+  return { version: SAVE_VERSION, wallet: 0, owned: FREE.slice(), equipped: { ...DEFAULTS }, train: {}, levels: {}, routes: { unlocked: [1], best: {}, selected: 1 }, onboarding: { taught: 0, done: false, rewarded: false }, hubGuide: false, ledger: freshLedger(), rep: 0, runs: 0, bestPayout: 0, history: [], applied: [], migrated: [] };
 }
 
 export function summary(r: any): RunSummary | null {
@@ -112,6 +114,20 @@ function upgrade4(p: any): any {
   return { ...p, ledger: freshLedger(), version: 4 };
 }
 
+// 4 -> 5 (Part D): upgrade levels. Everything owned is level 1.
+function upgrade5(p: any): any {
+  if (int(p?.version, 0, 99) >= 5) return p;
+  return { ...p, levels: {}, version: 5 };
+}
+
+// Part D: an item's level (0 not owned, 1 bought, 2-5 raised) and whether its route allows buying it.
+export const levelOf = (p: Progress, id: string) => (owns(p, id) ? Math.max(1, p.levels?.[id] ?? 1) : 0);
+export function lockedBy(p: Progress, it: Item): string {
+  if (it.minRoute && !p.routes.unlocked.includes(it.minRoute)) return "route";
+  if (it.finish && p.routes.best[it.finish] === undefined) return "finish";
+  return "";
+}
+
 function cleanOnboarding(o: any): Progress["onboarding"] {
   const done = o?.done === true;
   return { taught: int(o?.taught, 0, ONBOARD.mask) & ONBOARD.mask, done, rewarded: done || o?.rewarded === true };
@@ -135,7 +151,7 @@ function repChange(run: RunSummary): number {
 
 // Bounds and cleans any stored or client-sent save (unknown fields dropped).
 export function clean(raw: any): Progress {
-  const p = upgrade4(upgrade3(upgrade(raw && typeof raw === "object" ? raw : {})));
+  const p = upgrade5(upgrade4(upgrade3(upgrade(raw && typeof raw === "object" ? raw : {}))));
   const out = fresh();
   out.wallet = int(p.wallet);
   const owned = new Set(FREE);
@@ -157,6 +173,13 @@ export function clean(raw: any): Progress {
     }
   }
   out.routes = cleanRoutes(p.routes);
+  if (p.levels && typeof p.levels === "object") {
+    for (const id of Object.keys(p.levels)) {
+      const it = ITEM.get(id);
+      const n = int(p.levels[id], 0, it?.levels ?? 1);
+      if (it?.levels && n >= 2 && owns(out, id)) out.levels[id] = n;
+    }
+  }
   out.onboarding = cleanOnboarding(p.onboarding);
   out.hubGuide = p.hubGuide === true;
   out.rep = int(p.rep ?? 0, -1e6, 1e6);
@@ -272,6 +295,19 @@ export function applyOp(p: Progress, op: any, clock: Clock, who = "me"): Result 
     case "buy": {
       const it = ITEM.get(str(op.item));
       if (!it || it.page !== undefined) return { id, ok: false, reason: "item" }; // Ledger rewards are earned, never bought
+      const why = lockedBy(p, it);
+      if (why) return { id, ok: false, reason: why };
+      const level = op.level === undefined ? 1 : int(op.level, 0, LEVELS.max);
+      if (level >= 2) {
+        // Part D: the next level of an owned item, one step at a time, paid by this player alone (this server's price).
+        if (!it.levels || level > it.levels || levelOf(p, it.id) !== level - 1) return { id, ok: false, reason: "level" };
+        const lcost = levelPrice(it, level);
+        if (p.wallet < lcost) return { id, ok: false, reason: "funds" };
+        p.wallet -= lcost;
+        p.levels[it.id] = level;
+        return done({ id, ok: true, delta: -lcost });
+      }
+      if (level !== 1) return { id, ok: false, reason: "level" };
       if (owns(p, it.id)) return { id, ok: false, reason: "owned" };
       if (it.id === "tender" && Object.values(ROUTES).some((r) => Math.round(r.shovelsPerLeg * TENDER.legs) > Math.floor(r.shovelsPerLeg * TENDER.maxLegs + 1e-6))) return { id, ok: false, reason: "cap" };
       // A train upgrade part-paid by the crew costs only what is left.
@@ -340,6 +376,15 @@ export function applyOp(p: Progress, op: any, clock: Clock, who = "me"): Result 
         if (owns(p, iid) || it.price > left) continue;
         left -= it.price;
         p.train[iid] = { paid: { [who]: it.price } };
+      }
+      for (const iid of Object.keys(g.levels)) {
+        const it = ITEM.get(iid)!;
+        for (let n = levelOf(p, iid) + 1; n <= g.levels[iid] && owns(p, iid); n++) {
+          const c = levelPrice(it, n);
+          if (c > left) break;
+          left -= c;
+          p.levels[iid] = n;
+        }
       }
       // The guest's choices stand where the account still wears the defaults.
       for (const slot of SLOTS) {
