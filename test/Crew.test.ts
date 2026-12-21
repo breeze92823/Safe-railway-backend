@@ -160,6 +160,25 @@ describe("crew sim (shared rules)", () => {
     assert.strictEqual(started, false);
   });
 
+  it("team recall: any seat pays $20 from the cash box and every seat left off the train is put back aboard", () => {
+    const sim = createCrewSim({ routeId: 1, rand: () => 0.5 });
+    [0, 1, 2].forEach((i) => sim.seat(i));
+    sim.train.speed = 12;
+    assert.strictEqual(sim.command(0, { c: "recall" }), false, "nobody is off the train");
+    sim.noteGround(1, true);
+    sim.noteGround(2, true);
+    for (let i = 0; i < 30 * 2; i++) { sim.train.speed = 12; sim.step(1 / 30); }
+    assert.strictEqual(sim.command(0, { c: "recall" }), false, "too soon: they have not been gone a while");
+    for (let i = 0; i < 30 * 4; i++) { sim.train.speed = 12; sim.step(1 / 30); }
+    const cash = sim.economy.cash;
+    sim.drainEvents();
+    assert.strictEqual(sim.command(0, { c: "recall" }), true);
+    assert.strictEqual(sim.economy.cash, cash - 20, "$20 from the cash box");
+    const ev = sim.drainEvents().find((e: any) => e.k === "recall");
+    assert.strictEqual(ev.mask, 0b110, "both fallen seats are recalled, not the one aboard");
+    assert.strictEqual(sim.command(0, { c: "recall" }), false, "nobody left to recall");
+  });
+
   it("rescues: a seat off the rolling train for a moment can be roped back once by a seat aboard, for tally points, not money", () => {
     const sim = createCrewSim({ routeId: 1, rand: () => 0.5 });
     [0, 1, 2].forEach((i) => sim.seat(i));

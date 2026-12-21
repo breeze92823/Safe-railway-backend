@@ -353,9 +353,9 @@ var ENGINE = {
   // m/s^3
   // pull(p) through these points (zones: cold crawls, green full, hot faster).
   pull: [[0, 0], [0.2, 0.08], [0.45, 0.55], [0.6, 0.9], [0.75, 1], [0.9, 1.25], [1, 1.3]],
-  reverseSpeed: 3,
+  reverseSpeed: 5,
   // m/s cap backing up
-  reversePull: 0.5,
+  reversePull: 0.8,
   // share of forward pull in the reverse notch
   rolling: 0.02,
   // m/s^2 rolling resistance
@@ -445,14 +445,19 @@ var WATER = {
   // s the spout takes to swing down (and up again when let go)
   fillRate: 0.11,
   // tank fraction per s while water runs into the hatch
-  hitWindow: 2,
-  // m along the line the spout can reach: farther and it splashes the deck
+  hitWindow: 9,
+  // m along the line the hatch may be off the tower and still take water (a bit past STATION.boardWindow: no exact stop needed)
+  armReach: 2.6,
+  // m along the line the arm itself swings; further off it hangs at its limit and the water still goes in
   stream: { radius: 0.13, scroll: 3.2 },
   // falling water look
   spray: { high: 34, low: 9 },
   // splash droplets per s by preset (High / Low)
-  wet: { dry: 9 }
+  wet: { dry: 9 },
   // s the wet patch on the tender takes to dry (High and Medium)
+  // Water by hand: when the train is not under the spout, hold E at the tower's chain to fill a bucket, carry it to the tender hatch and hold E to pour.
+  bucket: { fillTime: 1.3, pourTime: 1.5, tank: 0.25, hatchReach: 2.6 }
+  // s to fill, s to pour, tank fraction one bucket gives, m from the hatch you can pour
 };
 var PASSENGERS = {
   max: 48,
@@ -729,8 +734,8 @@ var ECONOMY = {
     leftBehind: 25
     // small fine at the respawn, dollars only (never more than the cash box)
   },
-  loan: { interest: 0.25, below: 8, max: 2 },
-  // coal on credit when under `below` shovels and short of cash; repaid +25% from the payout
+  loan: { interest: 0.25, legs: 2 },
+  // coal on credit when the cash box is short: it goes NEGATIVE, down to `legs` legs' worth of coal; the borrowed part costs +25% at the payout
   tow: { stall: 90, share: 0.3, min: 50, rep: -10, warnAt: 30, speed: 13, accel: 2.2, brake: 1.9, ahead: 260 },
   // s stalled; share of the cash box; reputation hit
   reputation: 0,
@@ -1045,6 +1050,8 @@ var CREW = {
   // m either side of the canyon bridge where the room starts no attack
   hold: 60,
   // s a dropped player's seat is kept
+  recall: { cost: 20, after: 4, gap: 5 },
+  // team recall: $ from the cash box, s a seat must have been off the train, s between two recalls
   rescue: { after: 1.5, again: 20, gap: 4 }
   // s a faller must lie before a rope counts; s before the same seat can be 'rescued' again; s between one rescuer's ropes
 };
@@ -1415,7 +1422,7 @@ function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.ra
     robbed() {
       counts.robbed++;
       const [lo, hi] = cfg.penalty.robbery;
-      return take("robbed", s.cash * (lo + random() * (hi - lo)) * (solo() ? CREW_SIZE.solo.robbery : 1));
+      return take("robbed", Math.max(0, s.cash) * (lo + random() * (hi - lo)) * (solo() ? CREW_SIZE.solo.robbery : 1));
     },
     // Phase 15: a bounded loss from a special bandit or an event ('shed' | 'blast' | 'herd'): what the box can cover, never below $0.
     fine(kind, amount) {
@@ -1430,17 +1437,29 @@ function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.ra
       counts.leftBehind++;
       return take("leftBehind", cfg.penalty.leftBehind);
     },
-    // --- Coal and water: bought only from the cash box ---
+    // --- Coal and water: paid from the cash box; coal can go on credit (the cash box then shows negative) ---
+    creditLimit() {
+      return Math.round(route.coalPerLeg * cfg.loan.legs);
+    },
     coalQuote(coal, tender) {
       const missing = Math.max(0, tender - coal);
-      const afford = Math.floor(s.cash / perShovel + 1e-9);
-      const shovels = Math.min(Math.floor(missing), afford);
-      return { missing: Math.floor(missing), shovels, cost: Math.ceil(shovels * perShovel - 1e-9), full: Math.ceil(Math.floor(missing) * perShovel - 1e-9) };
+      const afford = Math.floor((s.cash + this.creditLimit()) / perShovel + 1e-9);
+      const shovels = Math.min(Math.floor(missing), Math.max(0, afford));
+      const cost = Math.ceil(shovels * perShovel - 1e-9);
+      const credit = Math.max(0, cost - Math.max(0, s.cash));
+      return { missing: Math.floor(missing), shovels, cost, credit, full: Math.ceil(Math.floor(missing) * perShovel - 1e-9) };
     },
     buyCoal(coal, tender) {
       const q = this.coalQuote(coal, tender);
       if (q.shovels <= 0) return 0;
-      take("coal", q.cost);
+      ledger.coal += q.cost;
+      s.cash -= q.cost;
+      if (q.credit > 0) {
+        s.loan += q.credit;
+        counts.loans++;
+      }
+      emit("coal", -q.cost, 0);
+      if (q.credit > 0) emit("loan", q.credit, 0);
       return q.shovels;
     },
     buyWater(missing) {
@@ -1450,17 +1469,13 @@ function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.ra
       take("water", cost);
       return true;
     },
-    // Coal on credit: one leg's worth (less what the tender can still hold), owed +25% at the payout.
+    // Kept for callers: "the loan" is now just buying coal when the cash box is short.
     canLoan(coal, tender) {
-      return counts.loans < cfg.loan.max && coal < cfg.loan.below && tender - coal >= 1 && s.cash < route.coalPerLeg;
+      const q = this.coalQuote(coal, tender);
+      return q.shovels > 0 && q.credit > 0;
     },
     takeLoan(coal, tender) {
-      const shovels = Math.floor(Math.min(route.shovelsPerLeg, tender - coal));
-      if (shovels <= 0) return 0;
-      s.loan += Math.round(shovels * perShovel);
-      counts.loans++;
-      emit("loan", Math.round(shovels * perShovel), 0);
-      return shovels;
+      return this.buyCoal(coal, tender);
     },
     // The rescue tow: a share of the cash box (at least the minimum, or what is there) and a reputation hit.
     tow() {
@@ -1468,7 +1483,7 @@ function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.ra
       s.rep += cfg.tow.rep;
       return take("tow", this.towCost());
     },
-    towCost: () => Math.min(s.cash, Math.max(cfg.tow.min, Math.round(s.cash * cfg.tow.share * (solo() ? CREW_SIZE.solo.tow : 1)))),
+    towCost: () => Math.max(0, Math.min(s.cash, Math.max(cfg.tow.min, Math.round(s.cash * cfg.tow.share * (solo() ? CREW_SIZE.solo.tow : 1))))),
     // The books at the end of the run -> the saveable result.
     // seatIds: the seats the payout is split between (co-op: those who rode; default every tally slot).
     // weights: each seat's share of the TEAM pool (default equal): a player who joined at a later stop earns less of it.
@@ -1476,9 +1491,10 @@ function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.ra
       const fullness = clamp2(aboard / route.fullAt, 0, 1);
       const share = clamp2((fullness - 0.5) / 0.5, 0, 1);
       const bonus = Math.round(route.bonus * share * pot());
-      const repay = Math.ceil(s.loan * (1 + cfg.loan.interest) - 1e-9);
+      const interest = Math.ceil(s.loan * cfg.loan.interest - 1e-9);
+      const repay = s.loan + interest;
       const gross = s.cash + bonus;
-      const net = Math.max(0, gross - repay);
+      const net = Math.max(0, gross - interest);
       const team = Math.round(net * cfg.split.team);
       const personal = net - team;
       const ids = seatIds ?? Array.from(tally, (_, i) => i);
@@ -1511,9 +1527,9 @@ function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.ra
         ledger: { ...ledger },
         counts: { ...counts },
         bonus: { amount: bonus, fullness, share, aboard, fullAt: route.fullAt },
-        loan: { principal: s.loan, repay, interest: repay - s.loan },
+        loan: { principal: s.loan, repay, interest },
         cashBox: s.cash,
-        unpaidLoan: Math.max(0, repay - gross),
+        unpaidLoan: Math.max(0, interest - gross),
         net,
         team,
         personal,
@@ -2073,6 +2089,7 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
   const rescued = new Uint8Array(seatsMax);
   const onGround = new Uint8Array(seatsMax);
   const lastRope = new Float64Array(seatsMax).fill(-1e9);
+  let lastRecall = -1e9;
   const present = new Uint8Array(seatsMax);
   const connected = new Uint8Array(seatsMax);
   const carOf = new Int16Array(seatsMax).fill(-1);
@@ -2463,6 +2480,23 @@ function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMa
         lastRope[seat] = t;
         if (first) economy.credit(payee(seat), CREW.tally.rescue);
         emit("rescue", { by: seat, target, paid: first });
+        return true;
+      }
+      case "recall": {
+        if (!seated.has(seat) || t - lastRecall < CREW.recall.gap) return false;
+        let mask = 0;
+        for (const i of seated) if (onGround[i] && fallenAt[i] >= 0 && t - fallenAt[i] >= CREW.recall.after) mask |= 1 << i;
+        if (!mask || economy.cash < CREW.recall.cost) return false;
+        lastRecall = t;
+        const paid = economy.fine("tow", CREW.recall.cost);
+        for (let i = 0; i < seatsMax; i++) {
+          if (mask & 1 << i) {
+            fallenAt[i] = -1;
+            fellEnd[i] = t;
+            rescued[i] = 1;
+          }
+        }
+        emit("recall", { by: seat, mask, paid });
         return true;
       }
       case "fire": {
