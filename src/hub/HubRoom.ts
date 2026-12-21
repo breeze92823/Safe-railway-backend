@@ -1,8 +1,9 @@
-import { Client, Room, ServerError, matchMaker } from "colyseus";
+import { Client, Room, ServerError } from "colyseus";
 
 import { devAuthAllowed, verifyToken } from "../boxity.js";
 import { loadSave } from "../railway/store.js";
 import { routeById } from "../shared/crewSim.js";
+import { issueCrewId } from "./crewTickets.js";
 import { HUB, SlotBoard } from "./slots.js";
 
 // The hub (Junction Town): up to 30 players walk one plaza and step onto one of four boarding
@@ -210,7 +211,7 @@ export class HubRoom extends Room {
         }
       }
     }
-    for (const d of this.board.tick(now)) void this.depart(d);
+    for (const d of this.board.tick(now)) this.depart(d);
     this.sendSlots(false);
     this.sendPositions();
   }
@@ -221,23 +222,16 @@ export class HubRoom extends Room {
     this.clients.find((c) => c.sessionId === sid)?.send("no", { why });
   }
 
-  private async depart(d: { slot: number; members: string[]; size: number; route: number }) {
-    let roomId = "";
-    let mode: "solo" | "crew" = "solo";
-    if (d.size > 1) {
-      try {
-        const r: any = await matchMaker.createRoom("crew", { route: routeById(d.route).id });
-        roomId = String(r?.roomId ?? r?.room?.roomId ?? "");
-        mode = roomId ? "crew" : "solo";
-      } catch (err) {
-        console.warn("[hub] could not make a crew room", err);
-      }
-    }
-    for (const sid of d.members) {
+  // A crew gets a room ID, and the first member to arrive makes the room with it (crewTickets.ts says why the hub can't).
+  private depart(d: { slot: number; members: string[]; size: number; route: number }) {
+    const crew = d.size > 1;
+    const roomId = crew ? issueCrewId(d.route) : "";
+    d.members.forEach((sid, order) => {
       const p = this.who.get(sid);
       if (p) p.blocked = d.slot; // whoever lingers on the platform does not open a new picker
-      this.clients.find((c) => c.sessionId === sid)?.send("go", { slot: d.slot, mode, roomId, route: d.route, size: d.size });
-    }
+      // order 0 makes the room at once; the others look for it in Boxity's directory first.
+      this.clients.find((c) => c.sessionId === sid)?.send("go", { slot: d.slot, mode: crew ? "crew" : "solo", roomId, route: d.route, size: d.size, order });
+    });
     this.broadcast("whistle", { slot: d.slot });
   }
 

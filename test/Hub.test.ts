@@ -130,7 +130,19 @@ describe("hub room", function () {
     assert.ok(a.got.go && b.got.go, "both got the hand-off");
     assert.strictEqual(a.got.go.mode, "crew");
     assert.strictEqual(a.got.go.roomId, b.got.go.roomId);
+    assert.deepStrictEqual([a.got.go.order, b.got.go.order].sort(), [0, 1]);
     assert.ok(!c.got.go, "the stranger stays in the hub");
+    // The first member makes the crew room with the hub's id; a second create with that id lands in the SAME room.
+    const id = a.got.go.roomId;
+    const r1 = await colyseus.sdk.create("crew", { token: "tok-ann", crew: id, route: 5 });
+    const r2 = await colyseus.sdk.create("crew", { token: "tok-bob", crew: id });
+    assert.strictEqual(r1.roomId, id);
+    assert.strictEqual(r2.roomId, id, "both members in one room");
+    const crew: any = colyseus.getRoomById(id);
+    await sleep(300);
+    assert.strictEqual(crew.sim.route.id, 1, "the hub's route, not the client's wish");
+    await r1.leave();
+    await r2.leave();
   });
 
   it("a solo slot hands over to the solo game; a player in the lesson can now make a crew", async () => {

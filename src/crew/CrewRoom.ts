@@ -6,6 +6,7 @@ import { fresh, levelOf, owns, paidOf } from "../railway/progress.js";
 import { loadSave, applyOps } from "../railway/store.js";
 import { createCrewSim, decodePoseBytes, encodeSnap, routeById } from "../shared/crewSim.js";
 import { HOLD_MS, Seats } from "./seats.js";
+import { CREW_ID, routeOfCrewId } from "../hub/crewTickets.js";
 
 // One crew run on one SERVER-AUTHORITATIVE train (Phase 13b). The room owns the engine sim, the
 // train's motion, the station stops, the run and its books (shared/crewSim.js = the browser's own
@@ -37,9 +38,6 @@ type SeatState = "on" | "held" | "off";
 
 export class CrewRoom extends Room {
   maxClients = 3;
-  // The hub makes this room before anyone has loaded the run page (page + SDK + sign-in): Colyseus would dispose a room nobody joined
-  // within 15 s, and the crew would meet "could not join". Hold it open longer for the first arrivals.
-  seatReservationTimeout = 90;
   seats = new Seats();
   // sessionId -> command bucket
   private bucket = new Map<string, { tokens: number; at: number }>();
@@ -278,9 +276,14 @@ export class CrewRoom extends Room {
   }
 
   private hubRoute = 0;
-  onCreate(options?: { route?: number }) {
-    const r = Number(options?.route);
-    if (Number.isInteger(r) && r > 0 && routeById(r).id === r) this.hubRoute = r;
+  onCreate(options?: { crew?: string }) {
+    // A crew from the hub: its first member makes the room with the hub's id (every member then finds this one room), and the
+    // route is the one the hub chose for that id. A client's own `route` is only a wish, checked against its save in makeSim.
+    if (typeof options?.crew === "string" && CREW_ID.test(options.crew)) {
+      this.roomId = options.crew;
+      const r = routeOfCrewId(options.crew);
+      if (r > 0 && routeById(r).id === r) this.hubRoute = r;
+    }
     this.setSimulationInterval((ms) => {
       if (!this.sim) return;
       this.acc += Math.min(0.25, ms / 1000) * this.timeScale;
